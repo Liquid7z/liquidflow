@@ -69,7 +69,7 @@ export const FloatingImageBar: React.FC<FloatingImageBarProps> = ({
             fontSize: 12,
             padding: "0 6px",
             cursor: "pointer",
-            color: "#334155",
+            color: "var(--ff-ink-secondary)",
           }}
         >
           <input

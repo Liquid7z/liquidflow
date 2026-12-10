@@ -26,7 +26,7 @@ export const FloatingShapeBar: React.FC<FloatingShapeBarProps> = ({
       onClick={(e) => e.stopPropagation()}
     >
       {shape.kind === "blackout" || shape.kind === "erase" || shape.kind === "whiteout" ? (
-        <span style={{ fontSize: 12, fontWeight: 600, color: "#475569", padding: "0 6px" }}>
+        <span style={{ fontSize: 12, fontWeight: 600, color: "var(--ff-muted)", padding: "0 6px" }}>
           {shape.kind === "blackout" ? "Permanent Blackout" : shape.kind === "erase" ? "Permanent Erase" : "Whiteout"}
         </span>
       ) : (

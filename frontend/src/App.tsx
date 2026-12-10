@@ -1,11 +1,14 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
+  BookOpen,
   ChevronRight,
   FileUp,
   Layers,
   MessageSquare,
+  Moon,
   PlusCircle,
   ScanText,
+  Sun,
 } from "lucide-react";
 import {
   checkFontCoverage,
@@ -232,6 +235,28 @@ export const App: React.FC = () => {
 
   const pageRefs = useRef<Map<number, HTMLDivElement>>(new Map());
   const topFileInputRef = useRef<HTMLInputElement>(null);
+
+  const [theme, setTheme] = useState<"light" | "dark" | "sepia">(() => {
+    try {
+      const saved = localStorage.getItem("paperflow_theme");
+      if (saved === "light" || saved === "dark" || saved === "sepia") return saved;
+      if (typeof window !== "undefined" && window.matchMedia?.("(prefers-color-scheme: dark)").matches) {
+        return "dark";
+      }
+    } catch {
+      // Ignore storage access errors
+    }
+    return "light";
+  });
+
+  useEffect(() => {
+    document.documentElement.dataset.theme = theme;
+    try {
+      localStorage.setItem("paperflow_theme", theme);
+    } catch {
+      // Ignore storage access errors
+    }
+  }, [theme]);
 
   const showToast = (msg: string) => {
     setToastMsg(msg);
@@ -1289,9 +1314,35 @@ export const App: React.FC = () => {
         </div>
 
         <div className="header-meta">
+          <div className="theme-switcher" role="group" aria-label="Color theme">
+            <button
+              type="button"
+              className={`theme-btn ${theme === "light" ? "active" : ""}`}
+              title="Light theme"
+              onClick={() => setTheme("light")}
+            >
+              <Sun size={12} /> <span className="theme-btn-label">Light</span>
+            </button>
+            <button
+              type="button"
+              className={`theme-btn ${theme === "dark" ? "active" : ""}`}
+              title="Dark studio theme"
+              onClick={() => setTheme("dark")}
+            >
+              <Moon size={12} /> <span className="theme-btn-label">Dark</span>
+            </button>
+            <button
+              type="button"
+              className={`theme-btn ${theme === "sepia" ? "active" : ""}`}
+              title="Warm paper theme"
+              onClick={() => setTheme("sepia")}
+            >
+              <BookOpen size={12} /> <span className="theme-btn-label">Warm</span>
+            </button>
+          </div>
           {docModel && (
             <>
-              <span className="header-filename" style={{ fontWeight: 500, color: "#1f2937" }}>
+              <span className="header-filename" style={{ fontWeight: 500, color: "var(--ff-ink)" }}>
                 {docModel.filename}
               </span>
               <span className="header-page-count">

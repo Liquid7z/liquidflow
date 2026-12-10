@@ -764,7 +764,7 @@ export const UndoHistoryModal: React.FC<UndoHistoryModalProps> = ({
         </div>
         <div className="modal-body" style={{ maxHeight: 340, overflowY: "auto" }}>
           {descriptions.length === 0 ? (
-            <div style={{ color: "#64748b", textAlign: "center", padding: 16 }}>No edits recorded yet.</div>
+            <div style={{ color: "var(--ff-muted)", textAlign: "center", padding: 16 }}>No edits recorded yet.</div>
           ) : (
             <div style={{ display: "flex", flexDirection: "column", gap: 6 }}>
               {[...descriptions].reverse().map((desc, idx) => (
@@ -776,8 +776,8 @@ export const UndoHistoryModal: React.FC<UndoHistoryModalProps> = ({
                     justifyContent: "space-between",
                     padding: "7px 10px",
                     borderRadius: 6,
-                    background: "#f8fafc",
-                    border: "1px solid #e2e8f0",
+                    background: "var(--ff-panel)",
+                    border: "1px solid var(--ff-border-subtle)",
                     fontSize: 13,
                   }}
                 >
@@ -846,7 +846,7 @@ export const ExportResultModal: React.FC<ExportResultModalProps> = ({
     <div className="modal-backdrop">
       <div className="modal-card" style={{ maxWidth: 500 }}>
         <div className="modal-header">
-          <span style={{ display: "inline-flex", alignItems: "center", gap: 8, color: result ? "#047857" : "#0f172a" }}>
+          <span style={{ display: "inline-flex", alignItems: "center", gap: 8, color: result ? "var(--ff-accent)" : "var(--ff-ink)" }}>
             {result ? <CheckCircle2 size={20} /> : null}
             {result ? "Document Export Ready" : "Export & Save PDF"}
           </span>
@@ -858,7 +858,7 @@ export const ExportResultModal: React.FC<ExportResultModalProps> = ({
           {!result ? (
             <div style={{ display: "flex", flexDirection: "column", gap: 14 }}>
               <div>
-                <label style={{ fontSize: 12.5, fontWeight: 600, color: "#334155", display: "block", marginBottom: 4 }}>
+                <label style={{ fontSize: 12.5, fontWeight: 600, color: "var(--ff-ink-secondary)", display: "block", marginBottom: 4 }}>
                   Output Filename
                 </label>
                 <input
@@ -875,8 +875,8 @@ export const ExportResultModal: React.FC<ExportResultModalProps> = ({
                   gap: 8,
                   padding: 10,
                   borderRadius: 7,
-                  border: "1px solid #e2e8f0",
-                  background: "#f8fafc",
+                  border: "1px solid var(--ff-border-subtle)",
+                  background: "var(--ff-panel)",
                   cursor: "pointer",
                   fontSize: 12.5,
                 }}
@@ -890,7 +890,7 @@ export const ExportResultModal: React.FC<ExportResultModalProps> = ({
                 <span>
                   <strong>Flatten annotations &amp; form fields</strong>
                   <br />
-                  <span style={{ color: "#64748b" }}>
+                  <span style={{ color: "var(--ff-muted)" }}>
                     Bakes filled form values and markups permanently into the PDF content so they cannot be altered.
                   </span>
                 </span>
@@ -899,7 +899,7 @@ export const ExportResultModal: React.FC<ExportResultModalProps> = ({
           ) : (
             <div style={{ textAlign: "center" }}>
               <div style={{ fontSize: 16, fontWeight: 600, marginBottom: 4 }}>{result.filename}</div>
-              <div style={{ fontSize: 13, color: "#64748b", marginBottom: 18 }}>
+              <div style={{ fontSize: 13, color: "var(--ff-muted)", marginBottom: 18 }}>
                 {result.page_count} page(s) · {(result.size_bytes / 1024).toFixed(1)} KB
               </div>
               <div style={{ display: "flex", gap: 8, justifyContent: "center", flexWrap: "wrap" }}>
