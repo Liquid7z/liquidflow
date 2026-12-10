@@ -523,12 +523,46 @@ def extract_page_model(
         raw_dict = page.get_text("dict")
         page_words = page.get_text("words")
         extracted_lines: list[dict[str, Any]] = []
+        xref_style_cache: dict[tuple[int | None, str, int], dict[str, Any]] = {}
+
+        # Pre-pass: detect PDF double-strike faux-bold (same text drawn twice <= 1pt apart)
+        flat_spans: list[dict[str, Any]] = []
+        for blk in raw_dict.get("blocks", []):
+            if blk.get("type") != 0:
+                continue
+            for line in blk.get("lines", []):
+                for sp in line.get("spans", []):
+                    if sp.get("text", "").strip():
+                        flat_spans.append(sp)
+        faux_bold_ids: set[int] = set()
+        suppressed_dup_ids: set[int] = set()
+        for idx_a in range(len(flat_spans)):
+            sa = flat_spans[idx_a]
+            if id(sa) in suppressed_dup_ids:
+                continue
+            ta = sa["text"].strip()
+            for idx_b in range(idx_a + 1, min(len(flat_spans), idx_a + 12)):
+                sb = flat_spans[idx_b]
+                if id(sb) in suppressed_dup_ids:
+                    continue
+                if (
+                    sb["text"].strip() == ta
+                    and abs(sb["bbox"][0] - sa["bbox"][0]) <= 1.0
+                    and abs(sb["origin"][1] - sa["origin"][1]) <= 1.0
+                    and abs(float(sb.get("size", 12)) - float(sa.get("size", 12))) <= 0.5
+                ):
+                    faux_bold_ids.add(id(sa))
+                    suppressed_dup_ids.add(id(sb))
 
         for b_idx, blk in enumerate(raw_dict.get("blocks", [])):
             if blk.get("type") != 0:
                 continue
             for l_idx, line in enumerate(blk.get("lines", [])):
-                raw_spans = [s for s in line.get("spans", []) if s.get("text", "") != ""]
+                raw_spans = [
+                    s
+                    for s in line.get("spans", [])
+                    if s.get("text", "") != "" and id(s) not in suppressed_dup_ids
+                ]
                 if not raw_spans:
                     continue
                 visible_spans = [s for s in raw_spans if "glyphless" not in (s.get("font") or "").lower()]
@@ -560,12 +594,20 @@ def extract_page_model(
                     styles = set()
                     for s_i, sp in enumerate(seg):
                         raw_font = sp.get("font") or "Helvetica"
-                        flags = int(sp.get("flags", 0))
-                        fam, is_bold, is_italic = normalize_pdf_font_name(raw_font, flags)
-                        fs = round(float(sp.get("size", 12.0)), 2)
-                        col = int_color_to_hex(int(sp.get("color", 0)))
+                        flags = int(sp.get("flags", 0)) | int(sp.get("char_flags", 0))
                         clean_raw = re.sub(r"^[A-Z]{6}\+", "", raw_font)
                         xref = by_base.get(raw_font) or by_base.get(clean_raw) or by_res.get(raw_font)
+                        cache_key = (xref, raw_font, flags)
+                        if cache_key not in xref_style_cache:
+                            xref_style_cache[cache_key] = font_manager.inspect_pdf_font_xref(
+                                doc, xref, raw_name=raw_font, flags=flags
+                            )
+                        style_info = xref_style_cache[cache_key]
+                        fam = style_info["family"]
+                        is_bold = bool(style_info["bold"]) or (id(sp) in faux_bold_ids)
+                        is_italic = bool(style_info["italic"])
+                        fs = round(float(sp.get("size", 12.0)), 2)
+                        col = int_color_to_hex(int(sp.get("color", 0)))
                         if sp.get("text", "").strip():
                             styles.add((fam, round(fs, 1), col, is_bold, is_italic))
                         span_models.append(
@@ -952,7 +994,7 @@ def _draw_styled_text(
     if not text:
         return
 
-    fkey, fobj = font_manager.resolve_pymupdf_font(
+    fkey, fobj, resolved_bold, _ = font_manager.resolve_pymupdf_font(
         doc=doc,
         font_family=font_family,
         bold=bold,
@@ -965,6 +1007,12 @@ def _draw_styled_text(
         page.insert_font(fontname=fkey, fontbuffer=fobj.buffer)
     else:
         page.insert_font(fontname=fkey)
+
+    # Apply subtle fill+stroke synthetic bold (2 Tr) whenever Bold was requested/detected
+    # but the resolved font file itself does not have a true bold weight face.
+    stroke_kw: dict[str, Any] = (
+        {"render_mode": 2, "border_width": 0.032} if (bold and not resolved_bold) else {}
+    )
 
     rgb = hex_to_rgb01(color_hex) or (0.0, 0.0, 0.0)
     align_map = {
@@ -1011,14 +1059,13 @@ def _draw_styled_text(
         else:
             start_y_top = iy0
 
-        # If original single-line text kept exact size & top alignment, honor original baseline
+        # For single-line text kept at original size inside a cell, preserve exact PDF baseline
         if (
             len(wrapped) == 1
             and abs(eff_fs - font_size) < 0.1
-            and valign == "top"
             and origin
             and len(origin) == 2
-            and iy0 <= origin[1] <= iy1
+            and cy0 + eff_fs * 0.45 <= origin[1] <= cy1 - 1.0
         ):
             first_baseline = origin[1]
         else:
@@ -1043,6 +1090,7 @@ def _draw_styled_text(
                 fontname=fkey,
                 fontsize=eff_fs,
                 color=rgb,
+                **stroke_kw,
             )
         return
 
@@ -1050,23 +1098,24 @@ def _draw_styled_text(
     width = max(12.0, x1 - x0)
     height = max(font_size * 1.6, y1 - y0)
 
-    # Single-line fast path outside tables: preserve exact baseline and alignment
+    # Single-line fast path outside tables: preserve exact baseline, pen start, and alignment
     if "\n" not in text and origin and len(origin) == 2:
         line_w = fobj.text_length(text, fontsize=font_size)
         if align == "left" and (line_w <= width * 1.25 or len(text) < 90):
             baseline_y = origin[1]
             if baseline_y < y0 or baseline_y > y1 + font_size:
                 baseline_y = y0 + font_size * 0.85
-            page.insert_text((x0, baseline_y), text, fontname=fkey, fontsize=font_size, color=rgb)
+            pen_x = origin[0] if abs(x0 - origin[0]) <= 2.5 else x0
+            page.insert_text((pen_x, baseline_y), text, fontname=fkey, fontsize=font_size, color=rgb, **stroke_kw)
             return
         if align == "center":
             cx = (x0 + x1) / 2.0
             baseline_y = origin[1] if (y0 <= origin[1] <= y1 + font_size) else (y0 + font_size * 0.85)
-            page.insert_text((cx - line_w / 2.0, baseline_y), text, fontname=fkey, fontsize=font_size, color=rgb)
+            page.insert_text((cx - line_w / 2.0, baseline_y), text, fontname=fkey, fontsize=font_size, color=rgb, **stroke_kw)
             return
         if align == "right":
             baseline_y = origin[1] if (y0 <= origin[1] <= y1 + font_size) else (y0 + font_size * 0.85)
-            page.insert_text((x1 - line_w, baseline_y), text, fontname=fkey, fontsize=font_size, color=rgb)
+            page.insert_text((x1 - line_w, baseline_y), text, fontname=fkey, fontsize=font_size, color=rgb, **stroke_kw)
             return
 
     # Multi-line or aligned textbox: auto-expand downward if text overflows target box
@@ -1079,6 +1128,7 @@ def _draw_styled_text(
         color=rgb,
         align=pymupdf_align,
         lineheight=line_height,
+        **stroke_kw,
     )
     if rc < 0:
         for mult in (1.5, 2.2, 3.5, 6.0):
@@ -1091,6 +1141,7 @@ def _draw_styled_text(
                 color=rgb,
                 align=pymupdf_align,
                 lineheight=line_height,
+                **stroke_kw,
             )
             if rc2 >= 0:
                 break

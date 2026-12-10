@@ -399,3 +399,131 @@ def test_font_coverage_check_with_subset_font(tmp_path: Path) -> None:
             assert res_missing.suggested_replacement
     finally:
         d.close()
+
+
+def test_bold_detection_for_faux_stroke_and_double_strike_and_preserve_after_edit(tmp_path: Path) -> None:
+    from backend.font_manager import classify_font_category, normalize_pdf_font_name
+
+    # Verify expanded weight name normalization and font category preservation
+    assert normalize_pdf_font_name("ABCDEF+Inter-700")[1] is True
+    assert normalize_pdf_font_name("CMBX10")[1] is True
+    assert normalize_pdf_font_name("Calibri,Bold")[1] is True
+    fam_g, b_g, i_g = normalize_pdf_font_name("Georgia-BoldItalic")
+    assert fam_g == "Georgia" and b_g is True and i_g is True
+    assert classify_font_category("Georgia") == "serif"
+    assert classify_font_category("Fira Code") == "mono"
+
+    src = tmp_path / "faux_bold.pdf"
+    doc = pymupdf.open()
+    p = doc.new_page()
+    # 1. Stroke faux-bold (render_mode=2, flags=0, char_flags=16)
+    p.insert_text(
+        (72, 110),
+        "Stroke Faux Bold",
+        fontname="helv",
+        fontsize=14,
+        render_mode=2,
+        border_width=0.032,
+        color=(0.1, 0.2, 0.5),
+    )
+    # 2. Double-strike faux-bold (two overlapping regular spans within 0.5pt)
+    p.insert_text((72, 170), "Overprint Title", fontname="tiro", fontsize=15, color=(0, 0, 0))
+    p.insert_text((72.4, 170), "Overprint Title", fontname="tiro", fontsize=15, color=(0, 0, 0))
+    # 3. Embedded TTF bold font
+    bold_path = font_manager.resolve_system_font_path("Arial", bold=True, italic=False)
+    if bold_path is not None:
+        p.insert_font(fontname="SysBold", fontfile=str(bold_path))
+        p.insert_text((72, 230), "Embedded Bold", fontname="SysBold", fontsize=13, color=(0.1, 0.1, 0.1))
+    doc.save(str(src))
+    doc.close()
+
+    d_in = pymupdf.open(str(src))
+    try:
+        model = inspect_document(d_in, "fb", "faux_bold.pdf")
+    finally:
+        d_in.close()
+
+    blocks = model.pages[0].text_blocks
+    stroke_blk = next(b for b in blocks if "Stroke Faux Bold" in b.text)
+    overprint_blks = [b for b in blocks if "Overprint Title" in b.text]
+    assert stroke_blk.bold is True
+    assert len(overprint_blks) == 1
+    assert overprint_blks[0].bold is True
+    assert overprint_blks[0].font_family == "Times New Roman"
+
+    edit_ops = [
+        EditTextOperation(
+            block_id=stroke_blk.id,
+            page_index=0,
+            action="edit",
+            text="Edited Stroke Bold",
+            bbox=stroke_blk.bbox,
+            origin=stroke_blk.origin,
+            font_family=stroke_blk.font_family,
+            font_xref=stroke_blk.font_xref,
+            use_original_font=False,
+            font_size=stroke_blk.font_size,
+            color=stroke_blk.color,
+            bold=stroke_blk.bold,
+            italic=stroke_blk.italic,
+            orig_span_bboxes=stroke_blk.orig_span_bboxes,
+        ),
+        EditTextOperation(
+            block_id=overprint_blks[0].id,
+            page_index=0,
+            action="edit",
+            text="Edited Serif Bold",
+            bbox=overprint_blks[0].bbox,
+            origin=overprint_blks[0].origin,
+            font_family=overprint_blks[0].font_family,
+            font_xref=overprint_blks[0].font_xref,
+            use_original_font=False,
+            font_size=overprint_blks[0].font_size,
+            color=overprint_blks[0].color,
+            bold=overprint_blks[0].bold,
+            italic=overprint_blks[0].italic,
+            orig_span_bboxes=overprint_blks[0].orig_span_bboxes,
+        ),
+    ]
+    if bold_path is not None:
+        emb_blk = next(b for b in blocks if "Embedded Bold" in b.text)
+        assert emb_blk.bold is True
+        edit_ops.append(
+            EditTextOperation(
+                block_id=emb_blk.id,
+                page_index=0,
+                action="edit",
+                text="Edited System Bold",
+                bbox=emb_blk.bbox,
+                origin=emb_blk.origin,
+                font_family=emb_blk.font_family,
+                font_xref=emb_blk.font_xref,
+                use_original_font=True,
+                font_size=emb_blk.font_size,
+                color=emb_blk.color,
+                bold=emb_blk.bold,
+                italic=emb_blk.italic,
+                orig_span_bboxes=emb_blk.orig_span_bboxes,
+            )
+        )
+
+    out_pdf = tmp_path / "faux_bold_out.pdf"
+    apply_edits_and_save(src, SaveDocumentPayload(edit_text_ops=edit_ops), out_pdf)
+
+    reopened = pymupdf.open(str(out_pdf))
+    try:
+        m_out = inspect_document(reopened, "fb_out", "faux_bold_out.pdf")
+        out_blocks = m_out.pages[0].text_blocks
+        s_out = next(b for b in out_blocks if "Edited Stroke Bold" in b.text)
+        t_out = next(b for b in out_blocks if "Edited Serif Bold" in b.text)
+        assert s_out.bold is True
+        assert abs(s_out.font_size - stroke_blk.font_size) < 0.2
+        assert abs(s_out.origin[1] - stroke_blk.origin[1]) < 1.0
+        assert t_out.bold is True
+        assert t_out.font_family == "Times New Roman"
+        assert abs(t_out.origin[1] - overprint_blks[0].origin[1]) < 1.0
+        if bold_path is not None:
+            e_out = next(b for b in out_blocks if "Edited System Bold" in b.text)
+            assert e_out.bold is True
+    finally:
+        reopened.close()

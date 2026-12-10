@@ -246,7 +246,7 @@ export const App: React.FC = () => {
     for (const df of docModel.document_fonts) {
       if (df.is_embedded && df.xref) {
         rules.push(
-          `@font-face { font-family: "${df.family}"; src: url("${getEmbeddedFontUrl(docModel.doc_id, df.xref)}"); font-weight: ${
+          `@font-face { font-family: "DocFont_${df.xref}"; src: url("${getEmbeddedFontUrl(docModel.doc_id, df.xref)}"); font-weight: ${
             df.bold ? 700 : 400
           }; font-style: ${df.italic ? "italic" : "normal"}; }`
         );

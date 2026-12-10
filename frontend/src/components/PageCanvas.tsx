@@ -1733,7 +1733,19 @@ export const PageCanvas: React.FC<PageCanvasProps> = ({
                   maxHeight: cellHeightLimit,
                   maxWidth: Math.max(24, pageWidthPx - left - 2),
                   pointerEvents: activeTool === "text" || isSelected ? "auto" : "none",
-                  fontFamily: `"${t.font_family}", Arial, sans-serif`,
+                  fontFamily: (() => {
+                    const low = (t.font_family || "").toLowerCase();
+                    const generic =
+                      /times|serif|georgia|cambria|garamond|palatino|baskerville/.test(low)
+                        ? '"Times New Roman", "Liberation Serif", Georgia, serif'
+                        : /courier|mono|consolas|menlo|monaco|fira|jetbrains/.test(low)
+                        ? '"Courier New", "Liberation Mono", Consolas, monospace'
+                        : 'Arial, "Liberation Sans", sans-serif';
+                    return t.use_original_font && t.font_xref
+                      ? `"DocFont_${t.font_xref}", "${t.font_family}", ${generic}`
+                      : `"${t.font_family}", ${generic}`;
+                  })(),
+                  fontSynthesis: "weight style",
                   fontSize: layout.displayFontSizePt * scale,
                   fontWeight: t.bold ? 700 : 400,
                   fontStyle: t.italic ? "italic" : "normal",

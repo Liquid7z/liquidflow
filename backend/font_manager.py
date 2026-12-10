@@ -1,10 +1,11 @@
 from __future__ import annotations
 
+import io
 import os
 import re
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Iterable
+from typing import Any, Iterable
 
 import pymupdf
 from fontTools.ttLib import TTFont
@@ -79,11 +80,37 @@ class SystemFontVariant:
     path: Path
     bold: bool
     italic: bool
+    weight: int = 400
     ttc_index: int = 0
+
+
+_BOLD_NAME_RE = re.compile(
+    r"(bold|heavy|black|demibold|demi|semibold|extrabold|ultrabold|xbold|"
+    r"[,_-]bd(?:it|ob)?$|[-_]bx\d*$|cmbx|cmssbx|cmbsy|[-_]w[6-9]$|[-_](600|700|800|900)$)",
+    re.IGNORECASE,
+)
+_ITALIC_NAME_RE = re.compile(
+    r"(italic|oblique|slant|[,_-]it$|[-_]ob$|bdit|cmti|cmsl)",
+    re.IGNORECASE,
+)
 
 
 def strip_subset_prefix(name: str) -> str:
     return SUBSET_PREFIX_RE.sub("", name or "").strip()
+
+
+def classify_font_category(family: str, flags: int = 0) -> str:
+    """Return 'serif', 'mono', or 'sans' from PDF flags and font family name."""
+    low = (family or "").lower()
+    if (flags & int(pymupdf.TEXT_FONT_MONOSPACED)) or any(
+        k in low for k in ("courier", "mono", "consolas", "menlo", "monaco", "fira code", "jetbrains", "inconsolata", "source code", "cmtt")
+    ):
+        return "mono"
+    if (flags & int(pymupdf.TEXT_FONT_SERIFED)) or any(
+        k in low for k in ("times", "serif", "georgia", "cambria", "garamond", "palatino", "bookman", "baskerville", "minion", "charter", "century", "cmr")
+    ):
+        return "serif"
+    return "sans"
 
 
 def normalize_pdf_font_name(raw_name: str, flags: int = 0) -> tuple[str, bool, bool]:
@@ -91,30 +118,35 @@ def normalize_pdf_font_name(raw_name: str, flags: int = 0) -> tuple[str, bool, b
     key = clean.lower().replace(" ", "")
     if key in PDF_FONT_ALIASES:
         fam, b, i = PDF_FONT_ALIASES[key]
-        return fam, b or bool(flags & 16), i or bool(flags & 2)
+        return fam, b or bool(flags & int(pymupdf.TEXT_FONT_BOLD)), i or bool(flags & int(pymupdf.TEXT_FONT_ITALIC))
 
-    lower = clean.lower()
-    is_bold = bool(flags & 16) or any(w in lower for w in ("bold", "heavy", "black", "demi", "semibold"))
-    is_italic = bool(flags & 2) or any(w in lower for w in ("italic", "oblique", "slant"))
+    is_bold = bool(flags & int(pymupdf.TEXT_FONT_BOLD)) or bool(_BOLD_NAME_RE.search(clean))
+    is_italic = bool(flags & int(pymupdf.TEXT_FONT_ITALIC)) or bool(_ITALIC_NAME_RE.search(clean))
 
     # Strip trailing style markers for clean family display
     fam = re.sub(
-        r"[-_,]?(BoldItalic|BoldOblique|Bold|Italic|Oblique|Regular|Medium|SemiBold|Light|MT|PS|PSMT)+$",
+        r"(?:[-_,]?(?:BoldItalic|BoldOblique|ExtraBoldItalic|SemiBoldItalic|"
+        r"ExtraBold|UltraBold|SemiBold|DemiBold|Bold|Heavy|Black|Medium|"
+        r"Italic|Oblique|Regular|Roman|Book|Light|Thin|Condensed|BdIt|Bd|It|Ob|"
+        r"W[1-9]|(?:[1-9]00)|Std|Pro|MT|PSMT|PS))+$",
         "",
         clean,
         flags=re.IGNORECASE,
     ).strip(" -_,")
     if not fam:
         fam = clean or "Helvetica"
-    # Insert spaces in CamelCase like TimesNewRoman -> Times New Roman if known
-    if fam.lower() == "timesnewroman":
+    # Normalize common PostScript camelCase names
+    fam_low = fam.lower().replace(" ", "")
+    if fam_low == "timesnewroman":
         fam = "Times New Roman"
-    elif fam.lower() == "couriernew":
+    elif fam_low == "couriernew":
         fam = "Courier New"
-    elif fam.lower() == "segoeui":
+    elif fam_low == "segoeui":
         fam = "Segoe UI"
-    elif fam.lower() == "trebuchetms":
+    elif fam_low == "trebuchetms":
         fam = "Trebuchet MS"
+    elif fam_low == "helveticaneue":
+        fam = "Helvetica Neue"
     return fam, is_bold, is_italic
 
 
@@ -141,40 +173,66 @@ class FontManager:
             if not entry.is_file():
                 continue
             ext = entry.suffix.lower()
-            if ext not in (".ttf", ".otf"):
+            if ext not in (".ttf", ".otf", ".ttc"):
                 continue
-            try:
-                tt = TTFont(str(entry), lazy=True, fontNumber=0)
-                name_table = tt.get("name")
-                os2 = tt.get("OS/2")
-                head = tt.get("head")
-                if not name_table:
+            font_indices = range(8) if ext == ".ttc" else range(1)
+            for fnum in font_indices:
+                try:
+                    tt = TTFont(str(entry), lazy=True, fontNumber=fnum)
+                except Exception:
+                    break
+                try:
+                    name_table = tt.get("name")
+                    os2 = tt.get("OS/2")
+                    head = tt.get("head")
+                    if not name_table:
+                        continue
+                    family = ""
+                    subfamily = ""
+                    for rec in name_table.names:
+                        if rec.nameID in (16, 1) and rec.platformID in (3, 1):
+                            val = rec.toUnicode().strip()
+                            if val and (rec.nameID == 16 or not family):
+                                family = val
+                        elif rec.nameID in (17, 2) and rec.platformID in (3, 1):
+                            val = rec.toUnicode().strip()
+                            if val and (rec.nameID == 17 or not subfamily):
+                                subfamily = val
+                    if not family:
+                        continue
+                    sub_lower = subfamily.lower()
+                    weight = int(getattr(os2, "usWeightClass", 0) or 0) if os2 is not None else 0
+                    mac_bold = bool(head is not None and (getattr(head, "macStyle", 0) & 1))
+                    is_bold = (
+                        mac_bold
+                        or weight >= 600
+                        or any(k in sub_lower for k in ("bold", "heavy", "black", "demi", "semibold"))
+                    )
+                    if weight <= 0:
+                        weight = 700 if is_bold else 400
+                    is_italic = (
+                        "italic" in sub_lower
+                        or "oblique" in sub_lower
+                        or bool(head is not None and (getattr(head, "macStyle", 0) & 2))
+                    )
+                    key = family.lower()
+                    self._system_variants.setdefault(key, []).append(
+                        SystemFontVariant(
+                            family=family,
+                            path=entry,
+                            bold=is_bold,
+                            italic=is_italic,
+                            weight=weight,
+                            ttc_index=fnum,
+                        )
+                    )
+                except Exception:
                     continue
-                family = ""
-                subfamily = ""
-                for rec in name_table.names:
-                    if rec.nameID in (16, 1) and rec.platformID in (3, 1):
-                        val = rec.toUnicode().strip()
-                        if val and (rec.nameID == 16 or not family):
-                            family = val
-                    elif rec.nameID in (17, 2) and rec.platformID in (3, 1):
-                        val = rec.toUnicode().strip()
-                        if val and (rec.nameID == 17 or not subfamily):
-                            subfamily = val
-                tt.close()
-                if not family:
-                    continue
-                sub_lower = subfamily.lower()
-                is_bold = "bold" in sub_lower or (os2 is not None and getattr(os2, "usWeightClass", 400) >= 600)
-                is_italic = "italic" in sub_lower or "oblique" in sub_lower or bool(
-                    head is not None and (getattr(head, "macStyle", 0) & 2)
-                )
-                key = family.lower()
-                self._system_variants.setdefault(key, []).append(
-                    SystemFontVariant(family=family, path=entry, bold=is_bold, italic=is_italic)
-                )
-            except Exception:
-                continue
+                finally:
+                    try:
+                        tt.close()
+                    except Exception:
+                        pass
 
     def list_system_families(self) -> list[str]:
         self.ensure_scanned()
@@ -184,36 +242,157 @@ class FontManager:
         rest = sorted(f for f in fams if f not in priority)
         return priority + rest
 
-    def resolve_system_font_path(self, family: str, bold: bool = False, italic: bool = False) -> Path | None:
+    def _find_family_variants(self, family: str, flags: int = 0) -> list[SystemFontVariant]:
         self.ensure_scanned()
-        # Map PDF Base-14 aliases to installed Windows fonts
-        alias_key = family.lower().replace(" ", "")
+        alias_key = (family or "").lower().replace(" ", "")
         if alias_key in PDF_FONT_ALIASES:
-            mapped_fam, mb, mi = PDF_FONT_ALIASES[alias_key]
-            family = mapped_fam
-            bold = bold or mb
-            italic = italic or mi
-        elif family.lower() == "helvetica":
+            family = PDF_FONT_ALIASES[alias_key][0]
+        elif (family or "").lower() == "helvetica":
             family = "Arial"
 
-        variants = self._system_variants.get(family.lower())
-        if not variants:
-            # Fuzzy prefix/substring match
+        variants = self._system_variants.get((family or "").lower())
+        if not variants and family:
             for k, v in self._system_variants.items():
                 if family.lower() in k or k in family.lower():
                     variants = v
                     break
         if not variants:
-            variants = self._system_variants.get("arial") or self._system_variants.get("segoe ui")
+            cat = classify_font_category(family, flags)
+            fallback_order = (
+                ("times new roman", "liberation serif", "dejavu serif", "georgia")
+                if cat == "serif"
+                else ("courier new", "liberation mono", "dejavu sans mono", "consolas")
+                if cat == "mono"
+                else ("arial", "liberation sans", "dejavu sans", "segoe ui", "calibri")
+            )
+            for fb in fallback_order:
+                if fb in self._system_variants:
+                    variants = self._system_variants[fb]
+                    break
+        return variants or []
+
+    def _pick_best_variant(
+        self, family: str, bold: bool = False, italic: bool = False, flags: int = 0
+    ) -> SystemFontVariant | None:
+        variants = self._find_family_variants(family, flags)
         if not variants:
             return None
-
-        # Best match on (bold, italic)
-        best = min(
+        target_weight = 700 if bold else 400
+        return min(
             variants,
-            key=lambda v: (int(v.bold != bold) * 2 + int(v.italic != italic)),
+            key=lambda v: (
+                int(v.bold != bold) * 1000
+                + int(v.italic != italic) * 500
+                + abs(v.weight - target_weight)
+            ),
         )
-        return best.path
+
+    def resolve_system_font_path(
+        self, family: str, bold: bool = False, italic: bool = False, flags: int = 0
+    ) -> Path | None:
+        alias_key = (family or "").lower().replace(" ", "")
+        if alias_key in PDF_FONT_ALIASES:
+            mapped_fam, mb, mi = PDF_FONT_ALIASES[alias_key]
+            family = mapped_fam
+            bold = bold or mb
+            italic = italic or mi
+        best = self._pick_best_variant(family, bold=bold, italic=italic, flags=flags)
+        return best.path if best else None
+
+    def inspect_pdf_font_xref(
+        self,
+        doc: pymupdf.Document,
+        xref: int | None,
+        raw_name: str = "",
+        flags: int = 0,
+    ) -> dict[str, Any]:
+        """Inspect PDF font name, /FontDescriptor, and embedded TTF/OTF metadata for accurate weight & style."""
+        fam, is_bold, is_italic = normalize_pdf_font_name(raw_name, flags)
+        weight = 700 if is_bold else 400
+        desc_flags = 0
+
+        if xref is not None and xref > 0:
+            try:
+                obj_str = doc.xref_object(xref, compressed=False)
+                # Resolve /FontDescriptor if referenced
+                fd_match = re.search(r"/FontDescriptor\s+(\d+)\s+0\s+R", obj_str)
+                fd_str = obj_str
+                if fd_match:
+                    fd_xref = int(fd_match.group(1))
+                    fd_str = doc.xref_object(fd_xref, compressed=False)
+                m_fn = re.search(r"/FontName\s*/([^\s/>\[\]]+)", fd_str)
+                if m_fn and not raw_name:
+                    fam, b2, i2 = normalize_pdf_font_name(m_fn.group(1), flags)
+                    is_bold = is_bold or b2
+                    is_italic = is_italic or i2
+                m_fw = re.search(r"/FontWeight\s+(\d+(?:\.\d+)?)", fd_str)
+                if m_fw:
+                    fw = int(float(m_fw.group(1)))
+                    weight = max(weight, fw) if fw >= 600 else (fw if not is_bold else weight)
+                    if fw >= 600:
+                        is_bold = True
+                m_sv = re.search(r"/StemV\s+(-?\d+(?:\.\d+)?)", fd_str)
+                if m_sv and float(m_sv.group(1)) >= 102.0:
+                    is_bold = True
+                    weight = max(weight, 700)
+                m_ia = re.search(r"/ItalicAngle\s+(-?\d+(?:\.\d+)?)", fd_str)
+                if m_ia and float(m_ia.group(1)) <= -2.0:
+                    is_italic = True
+                m_fl = re.search(r"/Flags\s+(\d+)", fd_str)
+                if m_fl:
+                    df_val = int(m_fl.group(1))
+                    if df_val & (1 << 18):  # ForceBold
+                        is_bold = True
+                        weight = max(weight, 700)
+                    if df_val & (1 << 6):  # Italic
+                        is_italic = True
+                    if df_val & (1 << 1):  # Serif
+                        desc_flags |= int(pymupdf.TEXT_FONT_SERIFED)
+                    if df_val & (1 << 0):  # FixedPitch
+                        desc_flags |= int(pymupdf.TEXT_FONT_MONOSPACED)
+            except Exception:
+                pass
+
+            extracted = self.get_embedded_font_buffer(doc, xref)
+            if extracted:
+                ext, buf = extracted
+                if ext in ("ttf", "otf", "ttc"):
+                    try:
+                        tt = TTFont(io.BytesIO(buf), lazy=True, fontNumber=0)
+                        os2 = tt.get("OS/2")
+                        head = tt.get("head")
+                        name_tbl = tt.get("name")
+                        if os2 is not None:
+                            usw = int(getattr(os2, "usWeightClass", 0) or 0)
+                            if usw >= 600:
+                                is_bold = True
+                                weight = max(weight, usw)
+                        if head is not None:
+                            ms = int(getattr(head, "macStyle", 0) or 0)
+                            if ms & 1:
+                                is_bold = True
+                                weight = max(weight, 700)
+                            if ms & 2:
+                                is_italic = True
+                        if name_tbl:
+                            for rec in name_tbl.names:
+                                if rec.nameID in (2, 17) and rec.platformID in (3, 1):
+                                    sub = rec.toUnicode().lower()
+                                    if any(w in sub for w in ("bold", "heavy", "black", "demi", "semibold")):
+                                        is_bold = True
+                                    if "italic" in sub or "oblique" in sub:
+                                        is_italic = True
+                        tt.close()
+                    except Exception:
+                        pass
+
+        return {
+            "family": fam,
+            "bold": is_bold,
+            "italic": is_italic,
+            "weight": weight,
+            "flags": flags | desc_flags,
+        }
 
     def extract_document_fonts(self, doc: pymupdf.Document) -> list[FontInfoModel]:
         seen_xrefs: set[int] = set()
@@ -229,11 +408,14 @@ class FontManager:
                 seen_xrefs.add(xref)
                 raw = basefont or res_name or f"Font_{xref}"
                 is_subset = bool(SUBSET_PREFIX_RE.match(raw))
-                fam, bold, italic = normalize_pdf_font_name(raw)
+                style_info = self.inspect_pdf_font_xref(doc, xref, raw)
+                fam = style_info["family"]
+                bold = style_info["bold"]
+                italic = style_info["italic"]
                 is_embedded = ext not in ("n/a", "")
-                if fam in seen_names and not is_embedded:
+                if (fam, bold, italic) in seen_names and not is_embedded:
                     continue
-                seen_names.add(fam)
+                seen_names.add((fam, bold, italic))
                 result.append(
                     FontInfoModel(
                         id=f"docfont_{xref}",
@@ -367,6 +549,16 @@ class FontManager:
             return orig_family
         return "Arial"
 
+    @staticmethod
+    def _load_variant_font(var: SystemFontVariant) -> pymupdf.Font:
+        if var.path.suffix.lower() == ".ttc" and var.ttc_index > 0:
+            buf = io.BytesIO()
+            tt = TTFont(str(var.path), fontNumber=var.ttc_index)
+            tt.save(buf)
+            tt.close()
+            return pymupdf.Font(fontbuffer=buf.getvalue())
+        return pymupdf.Font(fontfile=str(var.path))
+
     def resolve_pymupdf_font(
         self,
         doc: pymupdf.Document,
@@ -376,11 +568,13 @@ class FontManager:
         text: str,
         font_xref: int | None = None,
         use_original_font: bool = True,
-    ) -> tuple[str, pymupdf.Font]:
+    ) -> tuple[str, pymupdf.Font, bool, bool]:
         """
-        Returns (fontname_key, pymupdf.Font) suitable for page.insert_font() / TextWriter.
-        Prefers the embedded PDF font ONLY if use_original_font=True, style matches, and all glyphs exist.
-        Otherwise uses clean Base-14 for WinAnsi standard families or embeds the matching Windows TrueType font.
+        Returns (fontname_key, pymupdf.Font, resolved_bold, resolved_italic) suitable for
+        page.insert_font() / insert_text().
+        Preserves embedded original PDF fonts when style & glyph coverage match; otherwise uses
+        matching system TTF/OTF/TTC or Base-14 with explicit resolved style flags so the caller
+        can apply synthetic emboldening when no true bold face is installed.
         """
         chars = [ch for ch in text if not ch.isspace()]
         if use_original_font and font_xref is not None:
@@ -388,60 +582,71 @@ class FontManager:
             if extracted:
                 ext, buf = extracted
                 try:
-                    info = [f for f in self.extract_document_fonts(doc) if f.xref == font_xref]
-                    style_matches = True
-                    if info:
-                        style_matches = (info[0].bold == bold) and (info[0].italic == italic)
-                    if style_matches and ext in ("ttf", "otf"):
+                    info = self.inspect_pdf_font_xref(doc, font_xref)
+                    # Allow reusing original non-bold embedded font if only bold was synthetic (`2 Tr`),
+                    # signaling resolved_bold=False so caller applies matching 2 Tr stroke weight!
+                    italic_matches = info["italic"] == italic
+                    style_matches = (info["bold"] == bold) and italic_matches
+                    if (style_matches or (bold and not info["bold"] and italic_matches)) and ext in ("ttf", "otf", "cff"):
                         fobj = pymupdf.Font(fontbuffer=buf)
                         if all(fobj.has_glyph(ord(c)) for c in chars):
                             safe_name = f"OrigFont_{font_xref}"
-                            return safe_name, fobj
+                            return safe_name, fobj, info["bold"], info["italic"]
                 except Exception:
                     pass
 
-        # Use standard PDF Base-14 fonts when text is pure Latin/WinAnsi for universal ASCII spacing
-        low = font_family.lower().strip()
+        # Use standard PDF Base-14 fonts for WinAnsi Base-14 families so bold/italic always match cleanly
+        low = (font_family or "").lower().strip()
+        cat = classify_font_category(font_family)
         is_latin_winansi = all(0x20 <= ord(c) <= 0xFF or c in ("\n", "\r", "\t") for c in text)
         if is_latin_winansi:
             if low in ("helvetica", "arial", "sans-serif"):
                 code = "hebi" if (bold and italic) else "hebo" if bold else "heit" if italic else "helv"
-                return code, pymupdf.Font(code)
+                return code, pymupdf.Font(code), bold, italic
             if low in ("times new roman", "times", "times-roman", "serif"):
                 code = "tibi" if (bold and italic) else "tibo" if bold else "tiit" if italic else "tiro"
-                return code, pymupdf.Font(code)
+                return code, pymupdf.Font(code), bold, italic
             if low in ("courier new", "courier", "monospace"):
                 code = "cobi" if (bold and italic) else "cobo" if bold else "coit" if italic else "cour"
-                return code, pymupdf.Font(code)
+                return code, pymupdf.Font(code), bold, italic
 
-        # Resolve matching Windows system font (.ttf / .otf)
-        sys_path = self.resolve_system_font_path(font_family, bold=bold, italic=italic)
-        if sys_path and sys_path.exists():
+        # Resolve matching system font (.ttf / .otf / .ttc)
+        best = self._pick_best_variant(font_family, bold=bold, italic=italic)
+        if best and best.path.exists():
             try:
-                fobj = pymupdf.Font(fontfile=str(sys_path))
+                fobj = self._load_variant_font(best)
                 if all(fobj.has_glyph(ord(c)) for c in chars):
-                    safe_key = re.sub(r"[^A-Za-z0-9_]", "_", f"Sys_{font_family}_{int(bold)}_{int(italic)}")
-                    return safe_key, fobj
-                for fallback in ("Segoe UI", "Arial", "Times New Roman"):
-                    fb_path = self.resolve_system_font_path(fallback, bold=bold, italic=italic)
-                    if fb_path:
-                        fb_font = pymupdf.Font(fontfile=str(fb_path))
+                    safe_key = re.sub(r"[^A-Za-z0-9_]", "_", f"Sys_{best.family}_{int(best.bold)}_{int(best.italic)}")
+                    return safe_key, fobj, best.bold, best.italic
+                fb_order = (
+                    ("Times New Roman", "Liberation Serif", "Georgia")
+                    if cat == "serif"
+                    else ("Courier New", "Liberation Mono", "Consolas")
+                    if cat == "mono"
+                    else ("Segoe UI", "Arial", "Liberation Sans", "Times New Roman")
+                )
+                for fallback in fb_order:
+                    fb_var = self._pick_best_variant(fallback, bold=bold, italic=italic)
+                    if fb_var and fb_var.path.exists():
+                        fb_font = self._load_variant_font(fb_var)
                         if all(fb_font.has_glyph(ord(c)) for c in chars):
-                            safe_key = re.sub(r"[^A-Za-z0-9_]", "_", f"Fb_{fallback}_{int(bold)}_{int(italic)}")
-                            return safe_key, fb_font
-                safe_key = re.sub(r"[^A-Za-z0-9_]", "_", f"Sys_{font_family}_{int(bold)}_{int(italic)}")
-                return safe_key, fobj
+                            safe_key = re.sub(
+                                r"[^A-Za-z0-9_]", "_", f"Fb_{fb_var.family}_{int(fb_var.bold)}_{int(fb_var.italic)}"
+                            )
+                            return safe_key, fb_font, fb_var.bold, fb_var.italic
+                safe_key = re.sub(r"[^A-Za-z0-9_]", "_", f"Sys_{best.family}_{int(best.bold)}_{int(best.italic)}")
+                return safe_key, fobj, best.bold, best.italic
             except Exception:
                 pass
 
-        # Base-14 built-in fallback
-        if "times" in low or "serif" in low:
+        # Base-14 built-in fallback preserving serif/mono/sans classification
+        if cat == "serif":
             code = "tibi" if (bold and italic) else "tibo" if bold else "tiit" if italic else "tiro"
-        elif "courier" in low or "mono" in low:
+        elif cat == "mono":
             code = "cobi" if (bold and italic) else "cobo" if bold else "coit" if italic else "cour"
         else:
             code = "hebi" if (bold and italic) else "hebo" if bold else "heit" if italic else "helv"
-        return code, pymupdf.Font(code)
+        return code, pymupdf.Font(code), bold, italic
 
 
 font_manager = FontManager()
