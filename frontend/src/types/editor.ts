@@ -197,6 +197,7 @@ export interface DocumentModel {
   doc_id: string;
   filename: string;
   page_count: number;
+  ws_token?: string | null;
   is_scanned_doc: boolean;
   scanned_pages: number[];
   document_fonts: FontInfoModel[];

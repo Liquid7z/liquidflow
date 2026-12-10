@@ -1,5 +1,6 @@
 import React, { useEffect, useRef, useState } from "react";
 import { CheckCircle2, Download, FileArchive, FolderOpen, Printer, Search, X } from "lucide-react";
+import { exportImagesZipUrl, getDownloadUrl } from "../api/client";
 import type { FontCheckResponse, SaveResult, WatermarkConfig } from "../types/editor";
 
 /* --- Find & Replace Modal --- */
@@ -903,7 +904,7 @@ export const ExportResultModal: React.FC<ExportResultModalProps> = ({
               </div>
               <div style={{ display: "flex", gap: 8, justifyContent: "center", flexWrap: "wrap" }}>
                 <a
-                  href={result.download_url}
+                  href={getDownloadUrl(result.download_url)}
                   download={result.filename}
                   className="btn-brand-save"
                   style={{ textDecoration: "none", padding: "9px 18px", fontSize: 13.5 }}
@@ -911,7 +912,7 @@ export const ExportResultModal: React.FC<ExportResultModalProps> = ({
                   <Download size={16} /> Download PDF
                 </a>
                 <a
-                  href={`/api/documents/${docId}/export-images`}
+                  href={exportImagesZipUrl(docId)}
                   className="btn-secondary"
                   style={{ textDecoration: "none", padding: "9px 14px", fontSize: 13, display: "inline-flex", alignItems: "center", gap: 6 }}
                 >
@@ -921,7 +922,7 @@ export const ExportResultModal: React.FC<ExportResultModalProps> = ({
                   type="button"
                   className="btn-secondary"
                   style={{ padding: "9px 14px", display: "inline-flex", alignItems: "center", gap: 6 }}
-                  onClick={() => window.open(result.download_url, "_blank")}
+                  onClick={() => window.open(getDownloadUrl(result.download_url), "_blank")}
                 >
                   <Printer size={15} /> Print / Open
                 </button>

@@ -26,18 +26,28 @@ A locally runnable, Windows-optimized PDF studio featuring **true PDF content-st
    ```
    Or double-click `run.bat` on Windows to open at `http://127.0.0.1:8765`.
 
-## Public Web & Docker Deployment
-Paperflow isolates each user's documents inside per-browser signed HttpOnly workspaces (`pf_ws`), validates PDF signatures/page/size limits, sweeps expired temporary sessions automatically, and works across desktop, tablet, and mobile browsers.
+## Public Web & Vercel + Backend Deployment
+Because Vercel Serverless Functions enforce a 4.5 MB upload payload cap and cannot package native PDF/image libraries cleanly, deploy the **FastAPI PDF backend** on a container/Python host (Render, Railway, Fly.io, Google Cloud Run, or Docker) and deploy the **React frontend** on Vercel:
 
-1. Configure environment variables from [`.env.example`](.env.example) (set `PAPERFLOW_SECRET_KEY` and `PAPERFLOW_COOKIE_SECURE=true` behind HTTPS).
-2. Build and run with Docker Compose:
-   ```bash
-   docker compose up --build -d
-   ```
-   Or run directly with Uvicorn:
-   ```bash
-   uvicorn backend.app:app --host 0.0.0.0 --port 8000 --workers 2 --proxy-headers
-   ```
+### Backend Environment Variables (Render / Railway / Docker / Cloud Run)
+- `PAPERFLOW_SECRET_KEY`: Long random signing secret (e.g., `openssl rand -hex 32`)
+- `PAPERFLOW_COOKIE_SECURE=true`
+- `PAPERFLOW_COOKIE_SAMESITE=none`
+- `PAPERFLOW_ALLOWED_ORIGINS=https://your-app.vercel.app` *(optional: `PAPERFLOW_ALLOWED_ORIGIN_REGEX` defaults to `^https://[a-zA-Z0-9-]+\.vercel\.app$`)*.
+- `PAPERFLOW_MAX_UPLOAD_MB=50`
+- `PAPERFLOW_SESSION_TTL_SECONDS=3600`
+
+### Vercel Frontend Environment Variables
+- `VITE_API_BASE_URL=https://your-backend-host.example.com` *(no trailing slash; root [vercel.json](vercel.json) builds `frontend/` cleanly)*.
+
+### Docker Compose
+```bash
+docker compose up --build -d
+```
+Or launch directly with Uvicorn:
+```bash
+uvicorn backend.app:app --host 0.0.0.0 --port 8000 --workers 2 --proxy-headers
+```
 
 ## Tests
 ```bash

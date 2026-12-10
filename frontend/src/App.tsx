@@ -11,6 +11,8 @@ import {
   checkFontCoverage,
   closeDocumentSession,
   createBlankPdf,
+  fetchExistingImageDataUrl,
+  getEmbeddedFontUrl,
   mergePdfPages,
   reopenSavedDocument,
   runPageOcr,
@@ -244,7 +246,7 @@ export const App: React.FC = () => {
     for (const df of docModel.document_fonts) {
       if (df.is_embedded && df.xref) {
         rules.push(
-          `@font-face { font-family: "${df.family}"; src: url("/api/documents/${docModel.doc_id}/fonts/${df.xref}"); font-weight: ${
+          `@font-face { font-family: "${df.family}"; src: url("${getEmbeddedFontUrl(docModel.doc_id, df.xref)}"); font-weight: ${
             df.bold ? 700 : 400
           }; font-style: ${df.italic ? "italic" : "normal"}; }`
         );
@@ -922,13 +924,7 @@ export const App: React.FC = () => {
     if (!src || !docModel) return;
     let b64 = src.image_data_b64;
     if (!b64 && src.xref) {
-      const resp = await fetch(`/api/documents/${docModel.doc_id}/images/${src.xref}`);
-      const blob = await resp.blob();
-      b64 = await new Promise<string>((resolve) => {
-        const r = new FileReader();
-        r.onload = () => resolve(r.result as string);
-        r.readAsDataURL(blob);
-      });
+      b64 = await fetchExistingImageDataUrl(docModel.doc_id, src.xref);
     }
     if (!b64) return;
     const copyId = `copyimg_${Date.now()}`;

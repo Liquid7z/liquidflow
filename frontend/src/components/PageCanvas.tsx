@@ -11,7 +11,7 @@ import {
   MessageSquare,
   Link2,
 } from "lucide-react";
-import { fetchCleanPageImage } from "../api/client";
+import { fetchCleanPageImage, getExtractedImageUrl } from "../api/client";
 import type {
   DocumentModel,
   EditableAnnotationState,
@@ -998,7 +998,7 @@ export const PageCanvas: React.FC<PageCanvasProps> = ({
             const height = Math.max(8, (im.bbox[3] - im.bbox[1]) * scale);
             const imgSrc =
               im.image_data_b64 ||
-              (im.xref ? `/api/documents/${docModel.doc_id}/images/${im.xref}` : "");
+              (im.xref ? getExtractedImageUrl(docModel.doc_id, im.xref) : "");
 
             return (
               <div

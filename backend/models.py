@@ -178,6 +178,7 @@ class DocumentModel(BaseModel):
     doc_id: str
     filename: str
     page_count: int
+    ws_token: str | None = None
     is_scanned_doc: bool = False
     scanned_pages: list[int] = Field(default_factory=list)
     document_fonts: list[FontInfoModel] = Field(default_factory=list)

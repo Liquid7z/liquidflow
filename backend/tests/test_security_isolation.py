@@ -162,3 +162,84 @@ def test_simultaneous_multi_user_concurrent_edits() -> None:
         for other in (1, 2, 3, 4):
             if other != idx:
                 assert f"Final-User-{other}" not in txt
+
+
+def test_cross_origin_vercel_cors_and_workspace_token_without_cookies() -> None:
+    """Verify Vercel cross-origin uploads, edits, renders, and downloads work via CORS + X-Workspace-Token/?ws= even without third-party cookies."""
+    vercel_origin = "https://paperflow-preview-123.vercel.app"
+
+    # Preflight OPTIONS check for Vercel origin
+    opt = TestClient(app).options(
+        "/api/documents/upload",
+        headers={
+            "Origin": vercel_origin,
+            "Access-Control-Request-Method": "POST",
+            "Access-Control-Request-Headers": "x-workspace-token",
+        },
+    )
+    assert opt.status_code == 200
+    assert opt.headers.get("access-control-allow-origin") == vercel_origin
+    assert opt.headers.get("access-control-allow-credentials") == "true"
+
+    # Upload without retaining cookies
+    c_no_cookie = TestClient(app)
+    up = c_no_cookie.post(
+        "/api/documents/upload",
+        headers={"Origin": vercel_origin},
+        files={"file": ("vercel_test.pdf", _make_pdf("Vercel Upload Original"), "application/pdf")},
+    )
+    assert up.status_code == 200
+    assert up.headers.get("access-control-allow-origin") == vercel_origin
+    token = up.headers.get("x-workspace-token") or up.json().get("ws_token")
+    assert token
+
+    did = up.json()["doc_id"]
+    blk = up.json()["pages"][0]["text_blocks"][0]
+
+    # Clear cookies completely to simulate Safari / Incognito third-party cookie blocking
+    c_no_cookie.cookies.clear()
+
+    # Render PNG works with ?ws= query token
+    rnd = c_no_cookie.get(
+        f"/api/documents/{did}/pages/0/render?dpi=72&ws={token}",
+        headers={"Origin": vercel_origin},
+    )
+    assert rnd.status_code == 200
+    assert rnd.content[:8] == b"\x89PNG\r\n\x1a\n"
+
+    # Save & download work with X-Workspace-Token and ?ws=
+    sv = c_no_cookie.post(
+        f"/api/documents/{did}/save",
+        headers={"Origin": vercel_origin, "X-Workspace-Token": token},
+        json={
+            "edit_text_ops": [
+                {
+                    "block_id": blk["id"],
+                    "page_index": 0,
+                    "action": "edit",
+                    "text": "Vercel Cross Origin Edited",
+                    "bbox": blk["bbox"],
+                    "origin": blk["origin"],
+                    "font_family": blk["font_family"],
+                    "font_size": blk["font_size"],
+                    "color": blk["color"],
+                    "orig_span_bboxes": blk["orig_span_bboxes"],
+                }
+            ]
+        },
+    )
+    assert sv.status_code == 200
+    dl_url = sv.json()["download_url"]
+    sep = "&" if "?" in dl_url else "?"
+    dl = c_no_cookie.get(f"{dl_url}{sep}ws={token}", headers={"Origin": vercel_origin})
+    assert dl.status_code == 200
+    assert dl.content[:4] == b"%PDF"
+    doc = pymupdf.open(stream=dl.content, filetype="pdf")
+    assert "Vercel Cross Origin Edited" in doc[0].get_text("text")
+    doc.close()
+
+    # Cleanup using X-Workspace-Token
+    assert c_no_cookie.delete(
+        f"/api/documents/{did}",
+        headers={"Origin": vercel_origin, "X-Workspace-Token": token},
+    ).json()["status"] == "closed"

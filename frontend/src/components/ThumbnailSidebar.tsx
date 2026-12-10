@@ -1,5 +1,6 @@
 import React, { useState } from "react";
 import { ArrowDown, ArrowUp, MessageSquare, X } from "lucide-react";
+import { getPageRenderUrl } from "../api/client";
 import type { EditableAnnotationState, PageState } from "../types/editor";
 
 interface ThumbnailSidebarProps {
@@ -148,7 +149,7 @@ export const ThumbnailSidebar: React.FC<ThumbnailSidebarProps> = ({
           >
             {p.source_page_index !== null ? (
               <img
-                src={`/api/documents/${docId}/pages/${p.source_page_index}/render?dpi=42`}
+                src={getPageRenderUrl(docId, p.source_page_index, 42)}
                 alt={`Page ${idx + 1}`}
                 style={{
                   transform: `rotate(${p.rotation_delta}deg)`,
@@ -160,7 +161,7 @@ export const ThumbnailSidebar: React.FC<ThumbnailSidebarProps> = ({
                   width: "100%",
                   aspectRatio: `${p.width} / ${p.height}`,
                   background: "#fff",
-                  border: "1px solid #d0c5a8",
+                  border: "1px solid #cbd5e1",
                   display: "flex",
                   alignItems: "center",
                   justifyContent: "center",

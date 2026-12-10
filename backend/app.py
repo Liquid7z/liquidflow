@@ -15,8 +15,10 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
 from .config import (
+    ALLOWED_ORIGIN_REGEX,
     ALLOWED_ORIGINS,
     COOKIE_NAME,
+    COOKIE_SAMESITE,
     COOKIE_SECURE,
     MAX_PAGE_COUNT,
     MAX_UPLOAD_BYTES,
@@ -64,14 +66,15 @@ app = FastAPI(
     lifespan=lifespan,
 )
 
-if ALLOWED_ORIGINS:
-    app.add_middleware(
-        CORSMiddleware,
-        allow_origins=ALLOWED_ORIGINS,
-        allow_credentials=True,
-        allow_methods=["GET", "POST", "DELETE", "OPTIONS"],
-        allow_headers=["*"],
-    )
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=ALLOWED_ORIGINS,
+    allow_origin_regex=ALLOWED_ORIGIN_REGEX or None,
+    allow_credentials=True,
+    allow_methods=["GET", "POST", "DELETE", "OPTIONS"],
+    allow_headers=["*"],
+    expose_headers=["Content-Disposition", "X-Workspace-Token"],
+)
 
 
 @app.middleware("http")
@@ -86,31 +89,46 @@ async def security_headers_middleware(request: Request, call_next):
     return resp
 
 
+def _extract_verified_owner(request: Request) -> str | None:
+    """Resolve owner_id from signed workspace header, query token, or HttpOnly cookie."""
+    for candidate in (
+        request.headers.get("x-workspace-token"),
+        request.query_params.get("ws"),
+        request.cookies.get(COOKIE_NAME),
+    ):
+        verified = verify_owner_token(candidate)
+        if verified:
+            return verified
+    return None
+
+
 def _resolve_owner_from_request(request: Request) -> tuple[str, bool]:
     """Return (owner_id, should_set_cookie)."""
-    cookie_val = request.cookies.get(COOKIE_NAME)
-    verified = verify_owner_token(cookie_val)
+    verified = _extract_verified_owner(request)
     if verified:
         return verified, False
     return new_owner_id(), True
 
 
-def _attach_workspace_cookie(response: Response, owner_id: str, issue_cookie: bool) -> None:
-    if not issue_cookie:
-        return
-    response.set_cookie(
-        key=COOKIE_NAME,
-        value=sign_owner_token(owner_id),
-        httponly=True,
-        samesite="lax",
-        secure=COOKIE_SECURE,
-        max_age=max(SESSION_TTL_SECONDS * 2, 7200),
-        path="/",
-    )
+def _attach_workspace_auth(response: Response, owner_id: str, issue_cookie: bool) -> str:
+    signed = sign_owner_token(owner_id)
+    response.headers["X-Workspace-Token"] = signed
+    if issue_cookie:
+        is_secure = COOKIE_SECURE or COOKIE_SAMESITE == "none"
+        response.set_cookie(
+            key=COOKIE_NAME,
+            value=signed,
+            httponly=True,
+            samesite=COOKIE_SAMESITE,  # type: ignore[arg-type]
+            secure=is_secure,
+            max_age=max(SESSION_TTL_SECONDS * 2, 7200),
+            path="/",
+        )
+    return signed
 
 
 def _require_owned_session(request: Request, doc_id: str) -> DocumentSession:
-    owner_id = verify_owner_token(request.cookies.get(COOKIE_NAME))
+    owner_id = _extract_verified_owner(request)
     sess = session_store.get_for_owner(doc_id, owner_id)
     if not sess:
         raise HTTPException(status_code=404, detail="Document session not found or expired")
@@ -168,7 +186,7 @@ async def upload_document(
             data,
             owner_id=owner_id,
         )
-        _attach_workspace_cookie(response, owner_id, should_set)
+        model.ws_token = _attach_workspace_auth(response, owner_id, should_set)
         return model
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
@@ -180,7 +198,7 @@ async def upload_document(
 def create_blank_document(request: Request, response: Response) -> DocumentModel:
     owner_id, should_set = _resolve_owner_from_request(request)
     _, model = session_store.create_blank(owner_id=owner_id)
-    _attach_workspace_cookie(response, owner_id, should_set)
+    model.ws_token = _attach_workspace_auth(response, owner_id, should_set)
     return model
 
 
@@ -213,7 +231,7 @@ def get_document(request: Request, doc_id: str) -> DocumentModel:
 
 @app.delete("/api/documents/{doc_id}")
 def close_document_session(request: Request, doc_id: str) -> dict[str, Any]:
-    owner_id = verify_owner_token(request.cookies.get(COOKIE_NAME))
+    owner_id = _extract_verified_owner(request)
     closed = session_store.close_for_owner(doc_id, owner_id)
     return {"status": "closed" if closed else "not_found"}
 
@@ -519,7 +537,7 @@ def export_pages_as_images(
 
 
 @app.post("/api/documents/{doc_id}/reopen-saved", response_model=DocumentModel)
-def reopen_saved_document(request: Request, doc_id: str) -> DocumentModel:
+def reopen_saved_document(request: Request, response: Response, doc_id: str) -> DocumentModel:
     sess = _require_owned_session(request, doc_id)
     with sess.lock:
         if not sess.last_export_path or not sess.last_export_path.exists():
@@ -528,6 +546,7 @@ def reopen_saved_document(request: Request, doc_id: str) -> DocumentModel:
         stem = Path(sess.filename).stem or "document"
         owner_id = sess.owner_id
     _, model = session_store.create_from_bytes(f"{stem}_edited.pdf", pdf_bytes, owner_id=owner_id)
+    model.ws_token = _attach_workspace_auth(response, owner_id, False)
     return model
 
 

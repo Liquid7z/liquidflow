@@ -6,24 +6,182 @@ import type {
   SaveResult,
 } from "../types/editor";
 
+const RAW_API_BASE = (import.meta.env.VITE_API_BASE_URL || "").trim().replace(/\/+$/, "");
+const WS_STORAGE_KEY = "paperflow_ws_token";
+
+let memoryWsToken: string | null = null;
+
+export function getWorkspaceToken(): string | null {
+  if (memoryWsToken) return memoryWsToken;
+  try {
+    if (typeof sessionStorage !== "undefined") {
+      const stored = sessionStorage.getItem(WS_STORAGE_KEY);
+      if (stored) {
+        memoryWsToken = stored;
+        return stored;
+      }
+    }
+  } catch {
+    // Ignore storage access errors in restricted frames
+  }
+  return null;
+}
+
+export function setWorkspaceToken(token: string | null | undefined): void {
+  if (!token) return;
+  memoryWsToken = token;
+  try {
+    if (typeof sessionStorage !== "undefined") {
+      sessionStorage.setItem(WS_STORAGE_KEY, token);
+    }
+  } catch {
+    // Ignore storage access errors
+  }
+}
+
+export function apiUrl(pathOrUrl: string, includeToken = false): string {
+  const normalized = pathOrUrl.startsWith("http://") || pathOrUrl.startsWith("https://")
+    ? pathOrUrl
+    : `${RAW_API_BASE}${pathOrUrl.startsWith("/") ? "" : "/"}${pathOrUrl}`;
+  if (!includeToken) return normalized;
+  const tok = getWorkspaceToken();
+  if (!tok) return normalized;
+  const sep = normalized.includes("?") ? "&" : "?";
+  return `${normalized}${sep}ws=${encodeURIComponent(tok)}`;
+}
+
+export function getPageRenderUrl(docId: string, sourcePageIndex: number, dpi: number): string {
+  return apiUrl(`/api/documents/${docId}/pages/${sourcePageIndex}/render?dpi=${dpi}`, true);
+}
+
+export function getExtractedImageUrl(docId: string, xref: number): string {
+  return apiUrl(`/api/documents/${docId}/images/${xref}`, true);
+}
+
+export function getEmbeddedFontUrl(docId: string, xref: number): string {
+  return apiUrl(`/api/documents/${docId}/fonts/${xref}`, true);
+}
+
+export function getDownloadUrl(downloadUrlOrPath: string): string {
+  return apiUrl(downloadUrlOrPath, true);
+}
+
+export function exportImagesZipUrl(docId: string): string {
+  return apiUrl(`/api/documents/${docId}/export-images`, true);
+}
+
+function isNonLocalhostWithoutBase(): boolean {
+  if (RAW_API_BASE || typeof window === "undefined") return false;
+  const h = window.location.hostname;
+  return h !== "localhost" && h !== "127.0.0.1" && h !== "[::1]";
+}
+
+async function extractApiError(res: Response, fallback: string): Promise<string> {
+  if (res.status === 413) {
+    return "Uploaded PDF exceeds the server's maximum file size limit.";
+  }
+  const ct = (res.headers.get("content-type") || "").toLowerCase();
+  if (ct.includes("application/json")) {
+    const body = await res.json().catch(() => null);
+    if (body && typeof body.detail === "string" && body.detail.trim()) {
+      return body.detail;
+    }
+  }
+  if ((res.status === 404 || res.status === 405) && isNonLocalhostWithoutBase()) {
+    return `PDF backend API endpoint not found (HTTP ${res.status}). Configure VITE_API_BASE_URL in Vercel to point to your deployed FastAPI backend.`;
+  }
+  if (res.status === 502 || res.status === 503 || res.status === 504) {
+    return `PDF processing backend is temporarily unavailable or timed out (HTTP ${res.status}). Please retry in a few seconds.`;
+  }
+  const text = await res.text().catch(() => "");
+  if (text && !text.trim().startsWith("<")) {
+    return `${fallback} (HTTP ${res.status}: ${text.slice(0, 140)})`;
+  }
+  return `${fallback} (HTTP ${res.status})`;
+}
+
+async function apiFetch(
+  path: string,
+  init: RequestInit & { timeoutMs?: number } = {}
+): Promise<Response> {
+  const { timeoutMs = 120_000, headers: customHeaders, ...rest } = init;
+  const headers = new Headers(customHeaders || {});
+  const tok = getWorkspaceToken();
+  if (tok && !headers.has("X-Workspace-Token")) {
+    headers.set("X-Workspace-Token", tok);
+  }
+
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  if (rest.signal) {
+    rest.signal.addEventListener("abort", () => controller.abort(), { once: true });
+  }
+
+  try {
+    const res = await fetch(apiUrl(path), {
+      ...rest,
+      headers,
+      credentials: "include",
+      signal: controller.signal,
+    });
+    const nextTok = res.headers.get("X-Workspace-Token");
+    if (nextTok) setWorkspaceToken(nextTok);
+    return res;
+  } catch (err) {
+    if (err instanceof DOMException && err.name === "AbortError") {
+      throw new Error("Request timed out while communicating with the PDF backend.");
+    }
+    if (isNonLocalhostWithoutBase()) {
+      throw new Error(
+        "Unable to reach the PDF backend. Set VITE_API_BASE_URL in Vercel to your deployed FastAPI URL."
+      );
+    }
+    throw new Error(
+      `Cannot connect to the PDF backend (${RAW_API_BASE || window.location.origin}). Check that the backend server is running and allows CORS from this origin.`
+    );
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 export async function uploadPdf(file: File): Promise<DocumentModel> {
   const form = new FormData();
   form.append("file", file);
-  const res = await fetch("/api/documents/upload", {
+  const res = await apiFetch("/api/documents/upload", {
     method: "POST",
     body: form,
+    timeoutMs: 180_000,
   });
   if (!res.ok) {
-    const err = await res.json().catch(() => ({ detail: "Upload failed" }));
-    throw new Error(err.detail || "Upload failed");
+    throw new Error(await extractApiError(res, "Upload failed"));
   }
-  return res.json();
+  const model: DocumentModel = await res.json();
+  setWorkspaceToken(model.ws_token);
+  return model;
 }
 
 export async function createBlankPdf(): Promise<DocumentModel> {
-  const res = await fetch("/api/documents/blank", { method: "POST" });
-  if (!res.ok) throw new Error("Failed to create blank document");
-  return res.json();
+  const res = await apiFetch("/api/documents/blank", { method: "POST" });
+  if (!res.ok) {
+    throw new Error(await extractApiError(res, "Failed to create blank document"));
+  }
+  const model: DocumentModel = await res.json();
+  setWorkspaceToken(model.ws_token);
+  return model;
+}
+
+export async function fetchExistingImageDataUrl(docId: string, xref: number): Promise<string> {
+  const res = await apiFetch(`/api/documents/${docId}/images/${xref}`);
+  if (!res.ok) {
+    throw new Error(await extractApiError(res, "Failed to load image"));
+  }
+  const blob = await res.blob();
+  return new Promise<string>((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => resolve(reader.result as string);
+    reader.onerror = () => reject(new Error("Failed to read image data"));
+    reader.readAsDataURL(blob);
+  });
 }
 
 export async function fetchCleanPageImage(
@@ -39,9 +197,9 @@ export async function fetchCleanPageImage(
     hiddenOcrBboxes.length === 0 &&
     hiddenImages.length === 0
   ) {
-    return `/api/documents/${docId}/pages/${sourcePageIndex}/render?dpi=${dpi}`;
+    return getPageRenderUrl(docId, sourcePageIndex, dpi);
   }
-  const res = await fetch(
+  const res = await apiFetch(
     `/api/documents/${docId}/pages/${sourcePageIndex}/render-clean`,
     {
       method: "POST",
@@ -55,7 +213,7 @@ export async function fetchCleanPageImage(
     }
   );
   if (!res.ok) {
-    return `/api/documents/${docId}/pages/${sourcePageIndex}/render?dpi=${dpi}`;
+    return getPageRenderUrl(docId, sourcePageIndex, dpi);
   }
   const blob = await res.blob();
   return URL.createObjectURL(blob);
@@ -67,7 +225,7 @@ export async function checkFontCoverage(
   fontFamily: string,
   text: string
 ): Promise<FontCheckResponse> {
-  const res = await fetch(`/api/documents/${docId}/check-font`, {
+  const res = await apiFetch(`/api/documents/${docId}/check-font`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({
@@ -91,12 +249,12 @@ export async function runPageOcr(
   docId: string,
   pageIndex: number
 ): Promise<PageModel> {
-  const res = await fetch(`/api/documents/${docId}/pages/${pageIndex}/ocr`, {
+  const res = await apiFetch(`/api/documents/${docId}/pages/${pageIndex}/ocr`, {
     method: "POST",
+    timeoutMs: 180_000,
   });
   if (!res.ok) {
-    const err = await res.json().catch(() => ({ detail: "OCR failed" }));
-    throw new Error(err.detail || "OCR failed");
+    throw new Error(await extractApiError(res, "OCR failed"));
   }
   return res.json();
 }
@@ -106,7 +264,6 @@ export async function saveDocumentEdits(
   state: EditorDocumentState,
   opts?: { outputFilename?: string; flatten?: boolean }
 ): Promise<SaveResult> {
-  // Map current page UIDs -> source page indices and build page_ops cleanly
   const sourceIndexToCurrentPos = new Map<number, number>();
   state.pages.forEach((p, idx) => {
     if (p.source_page_index !== null) {
@@ -114,7 +271,6 @@ export async function saveDocumentEdits(
     }
   });
 
-  // Note: edits operate against source page indices BEFORE reorder/insert/delete page ops
   const edit_text_ops = state.texts
     .filter((t) => t.is_existing && (t.modified || t.deleted))
     .map((t) => {
@@ -144,8 +300,6 @@ export async function saveDocumentEdits(
       };
     });
 
-  // Note: newly added text/images on newly inserted blank pages are handled after page ops or mapped cleanly:
-  // If user didn't reorder/insert pages, page_index === srcIdx.
   const hasPageStructureChanges =
     state.pages.some((p, i) => p.source_page_index !== i) ||
     state.pages.length !== docModel.page_count;
@@ -249,7 +403,6 @@ export async function saveDocumentEdits(
       color: f.color,
     }));
 
-  // Page operations: rotations first on source indices, then structural reorder/insert/delete
   const page_ops: {
     action: "insert_blank" | "delete" | "rotate" | "reorder";
     page_index: number;
@@ -290,7 +443,7 @@ export async function saveDocumentEdits(
     });
   }
 
-  const res = await fetch(`/api/documents/${docModel.doc_id}/save`, {
+  const res = await apiFetch(`/api/documents/${docModel.doc_id}/save`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({
@@ -306,10 +459,10 @@ export async function saveDocumentEdits(
       flatten: opts?.flatten ?? false,
       output_filename: opts?.outputFilename,
     }),
+    timeoutMs: 180_000,
   });
   if (!res.ok) {
-    const err = await res.json().catch(() => ({ detail: "Failed to save PDF" }));
-    throw new Error(err.detail || "Failed to save PDF");
+    throw new Error(await extractApiError(res, "Failed to save PDF"));
   }
   return res.json();
 }
@@ -325,31 +478,31 @@ export async function mergePdfPages(
 }> {
   const form = new FormData();
   form.append("file", file);
-  const res = await fetch(`/api/documents/${docId}/merge`, {
+  const res = await apiFetch(`/api/documents/${docId}/merge`, {
     method: "POST",
     body: form,
+    timeoutMs: 180_000,
   });
   if (!res.ok) {
-    const err = await res.json().catch(() => ({ detail: "Failed to merge PDF" }));
-    throw new Error(err.detail || "Failed to merge PDF");
+    throw new Error(await extractApiError(res, "Failed to merge PDF"));
   }
   return res.json();
 }
 
-export function exportImagesZipUrl(docId: string): string {
-  return `/api/documents/${docId}/export-images`;
-}
-
 export async function reopenSavedDocument(docId: string): Promise<DocumentModel> {
-  const res = await fetch(`/api/documents/${docId}/reopen-saved`, {
+  const res = await apiFetch(`/api/documents/${docId}/reopen-saved`, {
     method: "POST",
   });
-  if (!res.ok) throw new Error("Failed to reopen saved PDF");
-  return res.json();
+  if (!res.ok) {
+    throw new Error(await extractApiError(res, "Failed to reopen saved PDF"));
+  }
+  const model: DocumentModel = await res.json();
+  setWorkspaceToken(model.ws_token);
+  return model;
 }
 
 export async function closeDocumentSession(docId: string): Promise<void> {
-  await fetch(`/api/documents/${docId}`, {
+  await apiFetch(`/api/documents/${docId}`, {
     method: "DELETE",
     keepalive: true,
   }).catch(() => undefined);

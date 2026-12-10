@@ -55,9 +55,21 @@ MAX_SESSIONS: int = _env_int("PAPERFLOW_MAX_SESSIONS", 500, minimum=10)
 MAX_UPLOAD_BYTES: int = _env_int("PAPERFLOW_MAX_UPLOAD_MB", 50, minimum=1) * 1024 * 1024
 MAX_PAGE_COUNT: int = _env_int("PAPERFLOW_MAX_PAGES", 250, minimum=1)
 COOKIE_SECURE: bool = _env_bool("PAPERFLOW_COOKIE_SECURE", False)
+COOKIE_SAMESITE: str = (
+    os.environ.get("PAPERFLOW_COOKIE_SAMESITE", "none" if COOKIE_SECURE else "lax")
+    .strip()
+    .lower()
+)
 COOKIE_NAME: str = "pf_ws"
 ALLOWED_ORIGINS: list[str] = [
-    o.strip()
+    o.strip().rstrip("/")
     for o in os.environ.get("PAPERFLOW_ALLOWED_ORIGINS", "").split(",")
     if o.strip()
 ]
+_DEFAULT_ORIGIN_REGEX = (
+    r"^https://[a-zA-Z0-9-]+\.vercel\.app$|^https?://(localhost|127\.0\.0\.1)(:\d+)?$"
+)
+ALLOWED_ORIGIN_REGEX: str = (
+    os.environ.get("PAPERFLOW_ALLOWED_ORIGIN_REGEX", "").strip()
+    or ("" if ALLOWED_ORIGINS else _DEFAULT_ORIGIN_REGEX)
+)
