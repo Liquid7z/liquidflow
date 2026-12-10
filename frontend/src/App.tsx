@@ -1453,13 +1453,14 @@ export const App: React.FC = () => {
                     setSelectedId(shp.id);
                     setActiveTool("text");
                   }}
-                  onUpdateShape={(id, patch) =>
+                  onUpdateShape={(id, patch, recordUndo = true, desc = "Style shape") =>
                     commitState(
                       (prev) => ({
                         ...prev,
                         shapes: prev.shapes.map((s) => (s.id === id ? { ...s, ...patch } : s)),
                       }),
-                      "Style shape"
+                      desc,
+                      recordUndo
                     )
                   }
                   onDeleteShape={(id) => {

@@ -32,7 +32,9 @@ import { FloatingImageBar } from "./FloatingImageBar";
 import { FloatingShapeBar } from "./FloatingShapeBar";
 import {
   computeNonOverlappingBarPosition,
+  computeSnapAndReferenceGuides,
   computeTextBoxLayout,
+  type ActiveDragGuides,
   type RectLike,
 } from "../utils/floatingPosition";
 
@@ -73,7 +75,7 @@ interface PageCanvasProps {
   onDuplicateImage: (id: string) => void;
   onDeleteImage: (id: string) => void;
   onAddShape: (shape: EditableShapeState) => void;
-  onUpdateShape: (id: string, patch: Partial<EditableShapeState>) => void;
+  onUpdateShape: (id: string, patch: Partial<EditableShapeState>, recordUndo?: boolean, desc?: string) => void;
   onDeleteShape: (id: string) => void;
   onAddAnnotation: (ann: EditableAnnotationState) => void;
   onDeleteAnnotation: (id: string) => void;
@@ -159,7 +161,7 @@ export const PageCanvas: React.FC<PageCanvasProps> = ({
     points: [number, number][];
   } | null>(null);
 
-  const [snapGuide, setSnapGuide] = useState<{ x?: number; y?: number }>({});
+  const [dragGuides, setDragGuides] = useState<ActiveDragGuides | null>(null);
 
   const pageTexts = useMemo(
     () => texts.filter((t) => t.page_index === pageIndex && !t.deleted),
@@ -676,45 +678,55 @@ export const PageCanvas: React.FC<PageCanvasProps> = ({
     };
   }, [drawDraft !== null, activeTool, activeShapeKind, activeFormKind, annotColor, pageIndex]);
 
-  // Dragging existing/new text box
+  // Dragging existing/new text box with per-line alignment snapping & live rulers
   const startTextDrag = (item: EditableTextState, e: React.PointerEvent) => {
     e.stopPropagation();
     e.preventDefault();
-    onSnapshotUndo("Move text");
     const startClientX = e.clientX;
     const startClientY = e.clientY;
     const origBbox = [...item.bbox] as [number, number, number, number];
     const origOrigin = [...item.origin] as [number, number];
+    const baselineOffset = origOrigin[1] - origBbox[1];
+    let didSnapshot = false;
 
     const onMove = (ev: PointerEvent) => {
+      if (!didSnapshot) {
+        if (Math.hypot(ev.clientX - startClientX, ev.clientY - startClientY) < 1.5) return;
+        didSnapshot = true;
+        onSnapshotUndo("Move text");
+      }
       const dxPt = (ev.clientX - startClientX) / scale;
       const dyPt = (ev.clientY - startClientY) / scale;
       const w = origBbox[2] - origBbox[0];
       const h = origBbox[3] - origBbox[1];
-      let nx0 = Math.max(2, Math.min(Math.max(2, pageState.width - w - 2), origBbox[0] + dxPt));
-      const ny0 = Math.max(2, Math.min(Math.max(2, pageState.height - h - 2), origBbox[1] + dyPt));
-
-      // Snap to page center
-      const cx = nx0 + w / 2;
-      if (Math.abs(cx - pageState.width / 2) < 6) {
-        nx0 = Math.max(2, pageState.width / 2 - w / 2);
-        setSnapGuide({ x: pageState.width / 2 });
-      } else {
-        setSnapGuide({});
-      }
+      const snapped = computeSnapAndReferenceGuides({
+        proposedBox: [origBbox[0] + dxPt, origBbox[1] + dyPt, origBbox[0] + dxPt + w, origBbox[1] + dyPt + h],
+        baselineOffset,
+        pageWidth: pageState.width,
+        pageHeight: pageState.height,
+        texts: pageTexts,
+        images: pageImages,
+        shapes: pageShapes,
+        tables: pageState.tables || [],
+        excludeId: item.id,
+      });
+      setDragGuides(snapped.guides);
 
       onUpdateText(
         item.id,
         {
-          bbox: [nx0, ny0, nx0 + w, ny0 + h],
-          origin: [origOrigin[0] + (nx0 - origBbox[0]), origOrigin[1] + (ny0 - origBbox[1])],
+          bbox: [snapped.x0, snapped.y0, snapped.x0 + w, snapped.y0 + h],
+          origin: [
+            origOrigin[0] + (snapped.x0 - origBbox[0]),
+            origOrigin[1] + (snapped.y0 - origBbox[1]),
+          ],
           modified: true,
         },
         false
       );
     };
     const onUp = () => {
-      setSnapGuide({});
+      setDragGuides(null);
       window.removeEventListener("pointermove", onMove);
       window.removeEventListener("pointerup", onUp);
       window.removeEventListener("pointercancel", onUp);
@@ -750,7 +762,7 @@ export const PageCanvas: React.FC<PageCanvasProps> = ({
     window.addEventListener("pointercancel", onUp);
   };
 
-  // Dragging / Resizing images
+  // Dragging / Resizing images with snap guides & live rulers
   const startImageDrag = (
     im: EditableImageState,
     mode: "move" | "nw" | "ne" | "sw" | "se",
@@ -758,41 +770,120 @@ export const PageCanvas: React.FC<PageCanvasProps> = ({
   ) => {
     e.stopPropagation();
     e.preventDefault();
-    onSnapshotUndo(mode === "move" ? "Move image" : "Resize image");
     const startX = e.clientX;
     const startY = e.clientY;
     const ob = [...im.bbox] as [number, number, number, number];
     const aspect = Math.max(0.1, (ob[2] - ob[0]) / Math.max(1, ob[3] - ob[1]));
+    let didSnapshot = false;
 
     const onMove = (ev: PointerEvent) => {
+      if (!didSnapshot) {
+        if (Math.hypot(ev.clientX - startX, ev.clientY - startY) < 1.5) return;
+        didSnapshot = true;
+        onSnapshotUndo(mode === "move" ? "Move image" : "Resize image");
+      }
       const dx = (ev.clientX - startX) / scale;
       const dy = (ev.clientY - startY) / scale;
       let [x0, y0, x1, y1] = ob;
       if (mode === "move") {
-        x0 += dx;
-        x1 += dx;
-        y0 += dy;
-        y1 += dy;
-      } else if (mode === "se") {
-        const nw = Math.max(16, ob[2] - ob[0] + dx);
-        x1 = ob[0] + nw;
-        y1 = ev.shiftKey ? ob[1] + Math.max(16, ob[3] - ob[1] + dy) : ob[1] + nw / aspect;
-      } else if (mode === "nw") {
-        const nw = Math.max(16, ob[2] - ob[0] - dx);
-        x0 = ob[2] - nw;
-        y0 = ev.shiftKey ? ob[1] + dy : ob[3] - nw / aspect;
-      } else if (mode === "ne") {
-        const nw = Math.max(16, ob[2] - ob[0] + dx);
-        x1 = ob[0] + nw;
-        y0 = ev.shiftKey ? ob[1] + dy : ob[3] - nw / aspect;
-      } else if (mode === "sw") {
-        const nw = Math.max(16, ob[2] - ob[0] - dx);
-        x0 = ob[2] - nw;
-        y1 = ev.shiftKey ? ob[3] + dy : ob[1] + nw / aspect;
+        const w = ob[2] - ob[0];
+        const h = ob[3] - ob[1];
+        const snapped = computeSnapAndReferenceGuides({
+          proposedBox: [ob[0] + dx, ob[1] + dy, ob[0] + dx + w, ob[1] + dy + h],
+          pageWidth: pageState.width,
+          pageHeight: pageState.height,
+          texts: pageTexts,
+          images: pageImages,
+          shapes: pageShapes,
+          tables: pageState.tables || [],
+          excludeId: im.id,
+        });
+        x0 = snapped.x0;
+        y0 = snapped.y0;
+        x1 = x0 + w;
+        y1 = y0 + h;
+        setDragGuides(snapped.guides);
+      } else {
+        if (mode === "se") {
+          const nw = Math.max(16, ob[2] - ob[0] + dx);
+          x1 = ob[0] + nw;
+          y1 = ev.shiftKey ? ob[1] + Math.max(16, ob[3] - ob[1] + dy) : ob[1] + nw / aspect;
+        } else if (mode === "nw") {
+          const nw = Math.max(16, ob[2] - ob[0] - dx);
+          x0 = ob[2] - nw;
+          y0 = ev.shiftKey ? ob[1] + dy : ob[3] - nw / aspect;
+        } else if (mode === "ne") {
+          const nw = Math.max(16, ob[2] - ob[0] + dx);
+          x1 = ob[0] + nw;
+          y0 = ev.shiftKey ? ob[1] + dy : ob[3] - nw / aspect;
+        } else if (mode === "sw") {
+          const nw = Math.max(16, ob[2] - ob[0] - dx);
+          x0 = ob[2] - nw;
+          y1 = ev.shiftKey ? ob[3] + dy : ob[1] + nw / aspect;
+        }
+        setDragGuides({
+          active: true,
+          box: [x0, y0, x1, y1],
+          xGuides: [],
+          yGuides: [],
+          peerLineYs: [],
+        });
       }
       onUpdateImage(im.id, { bbox: [x0, y0, x1, y1], modified: true }, false);
     };
     const onUp = () => {
+      setDragGuides(null);
+      window.removeEventListener("pointermove", onMove);
+      window.removeEventListener("pointerup", onUp);
+      window.removeEventListener("pointercancel", onUp);
+    };
+    window.addEventListener("pointermove", onMove);
+    window.addEventListener("pointerup", onUp);
+    window.addEventListener("pointercancel", onUp);
+  };
+
+  // Dragging shapes, marks, whiteouts & redactions with per-line snap guides & rulers
+  const startShapeDrag = (shp: EditableShapeState, e: React.PointerEvent) => {
+    e.stopPropagation();
+    onSelectItem(shp.id, null);
+    const startX = e.clientX;
+    const startY = e.clientY;
+    const ob = [...shp.bbox] as [number, number, number, number];
+    const minXOrig = Math.min(ob[0], ob[2]);
+    const minYOrig = Math.min(ob[1], ob[3]);
+    const bw = Math.max(2, Math.abs(ob[2] - ob[0]));
+    const bh = Math.max(2, Math.abs(ob[3] - ob[1]));
+    let didSnapshot = false;
+
+    const onMove = (ev: PointerEvent) => {
+      if (!didSnapshot) {
+        if (Math.hypot(ev.clientX - startX, ev.clientY - startY) < 1.5) return;
+        didSnapshot = true;
+        onSnapshotUndo(`Move ${shp.kind}`);
+      }
+      const dxPt = (ev.clientX - startX) / scale;
+      const dyPt = (ev.clientY - startY) / scale;
+      const snapped = computeSnapAndReferenceGuides({
+        proposedBox: [minXOrig + dxPt, minYOrig + dyPt, minXOrig + dxPt + bw, minYOrig + dyPt + bh],
+        pageWidth: pageState.width,
+        pageHeight: pageState.height,
+        texts: pageTexts,
+        images: pageImages,
+        shapes: pageShapes,
+        tables: pageState.tables || [],
+        excludeId: shp.id,
+      });
+      const shiftX = snapped.x0 - minXOrig;
+      const shiftY = snapped.y0 - minYOrig;
+      setDragGuides(snapped.guides);
+      onUpdateShape(
+        shp.id,
+        { bbox: [ob[0] + shiftX, ob[1] + shiftY, ob[2] + shiftX, ob[3] + shiftY] },
+        false
+      );
+    };
+    const onUp = () => {
+      setDragGuides(null);
       window.removeEventListener("pointermove", onMove);
       window.removeEventListener("pointerup", onUp);
       window.removeEventListener("pointercancel", onUp);
@@ -934,20 +1025,125 @@ export const PageCanvas: React.FC<PageCanvasProps> = ({
             </div>
           )}
 
-        {/* Guides Layer */}
-        {snapGuide.x !== undefined && (
-          <div
-            style={{
-              position: "absolute",
-              top: 0,
-              bottom: 0,
-              left: snapGuide.x * scale,
-              width: 1,
-              borderLeft: "1px dashed #4f46e5",
-              pointerEvents: "none",
-              zIndex: 25,
-            }}
-          />
+        {/* Live PDF Ruler & Per-Line Reference Overlay (visible while moving/resizing) */}
+        {dragGuides && dragGuides.active && (
+          <div className="drag-ruler-overlay" aria-hidden="true">
+            {/* Top Horizontal PDF Ruler */}
+            <div className="pdf-ruler-top">
+              {Array.from({ length: Math.floor(pageState.width / 18) + 1 }).map((_, idx) => {
+                const pt = idx * 18;
+                const major = pt % 72 === 0;
+                return (
+                  <div
+                    key={`tx-${pt}`}
+                    className={`ruler-tick-x ${major ? "major" : ""}`}
+                    style={{ left: pt * scale }}
+                  >
+                    {major && pt > 0 && <span className="ruler-label-x">{pt}</span>}
+                  </div>
+                );
+              })}
+              <div
+                className="ruler-span-x"
+                style={{
+                  left: Math.max(0, dragGuides.box[0] * scale),
+                  width: Math.max(2, (dragGuides.box[2] - dragGuides.box[0]) * scale),
+                }}
+              />
+              <div
+                className="ruler-readout-pill"
+                style={{
+                  left: Math.min(
+                    Math.max(24, pageWidthPx - 115),
+                    Math.max(24, dragGuides.box[0] * scale)
+                  ),
+                }}
+              >
+                x:{Math.round(dragGuides.box[0])}pt · w:{Math.round(dragGuides.box[2] - dragGuides.box[0])}
+              </div>
+            </div>
+
+            {/* Left Vertical PDF Ruler */}
+            <div className="pdf-ruler-left">
+              {Array.from({ length: Math.floor(pageState.height / 18) + 1 }).map((_, idx) => {
+                const pt = idx * 18;
+                const major = pt % 72 === 0;
+                return (
+                  <div
+                    key={`ty-${pt}`}
+                    className={`ruler-tick-y ${major ? "major" : ""}`}
+                    style={{ top: pt * scale }}
+                  >
+                    {major && pt >= 72 && <span className="ruler-label-y">{pt}</span>}
+                  </div>
+                );
+              })}
+              <div
+                className="ruler-span-y"
+                style={{
+                  top: Math.max(0, dragGuides.box[1] * scale),
+                  height: Math.max(2, (dragGuides.box[3] - dragGuides.box[1]) * scale),
+                }}
+              />
+              {dragGuides.baselineY !== undefined && (
+                <div
+                  className="ruler-baseline-tick"
+                  style={{ top: dragGuides.baselineY * scale }}
+                />
+              )}
+            </div>
+
+            {/* Subtle Nearby Per-Line Baseline Reference Rules */}
+            {dragGuides.peerLineYs.map((py, i) => (
+              <div
+                key={`peer-${i}`}
+                className="peer-line-guide"
+                style={{ top: py * scale }}
+              >
+                <span className="peer-line-tag">{Math.round(py)}pt</span>
+              </div>
+            ))}
+
+            {/* Active Dragged Object Edge & Baseline Projections */}
+            <div
+              className="active-line-guide-h"
+              style={{ top: dragGuides.box[1] * scale }}
+            />
+            {dragGuides.baselineY !== undefined && (
+              <div
+                className="active-baseline-guide-h"
+                style={{ top: dragGuides.baselineY * scale }}
+              >
+                <span className="guide-pill baseline">
+                  Baseline {Math.round(dragGuides.baselineY)}pt
+                </span>
+              </div>
+            )}
+
+            {/* Matched Horizontal Snap Guide Lines */}
+            {dragGuides.yGuides.map((g, i) => (
+              <div
+                key={`yg-${i}`}
+                className={`snap-guide-h ${g.kind === "baseline" ? "baseline" : ""}`}
+                style={{ top: g.pos * scale }}
+              >
+                <span className={`guide-pill ${g.kind === "baseline" ? "baseline" : ""}`}>
+                  {g.label}
+                </span>
+              </div>
+            ))}
+
+            {/* Matched Vertical Snap Guide Lines */}
+            {dragGuides.xGuides.map((g, i) => (
+              <div
+                key={`xg-${i}`}
+                className="snap-guide-v"
+                style={{ left: g.pos * scale }}
+              >
+                <span className="guide-pill vertical">{g.label}</span>
+              </div>
+            ))}
+          </div>
         )}
 
         {/* Table Cell Boundaries Layer */}
@@ -1079,11 +1275,8 @@ export const PageCanvas: React.FC<PageCanvasProps> = ({
                   stroke={selectedId === s.id ? "#4f46e5" : isBlack ? "#1e293b" : "#cbd5e1"}
                   strokeDasharray={selectedId === s.id ? "none" : "3 2"}
                   strokeWidth={selectedId === s.id ? 1.8 : 0.8}
-                  style={{ pointerEvents: "auto", cursor: "pointer" }}
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    onSelectItem(s.id, null);
-                  }}
+                  style={{ pointerEvents: "all", cursor: "move", touchAction: "none" }}
+                  onPointerDown={(e) => startShapeDrag(s, e)}
                 />
               );
             }
@@ -1103,11 +1296,8 @@ export const PageCanvas: React.FC<PageCanvasProps> = ({
                   strokeWidth={Math.max(1.8, s.stroke_width * scale)}
                   strokeLinecap="round"
                   strokeLinejoin="round"
-                  style={{ pointerEvents: "auto", cursor: "pointer" }}
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    onSelectItem(s.id, null);
-                  }}
+                  style={{ pointerEvents: "all", cursor: "move", touchAction: "none" }}
+                  onPointerDown={(e) => startShapeDrag(s, e)}
                 />
               );
             }
@@ -1120,11 +1310,8 @@ export const PageCanvas: React.FC<PageCanvasProps> = ({
                 <g
                   key={s.id}
                   data-interactive="true"
-                  style={{ pointerEvents: "auto", cursor: "pointer" }}
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    onSelectItem(s.id, null);
-                  }}
+                  style={{ pointerEvents: "all", cursor: "move", touchAction: "none" }}
+                  onPointerDown={(e) => startShapeDrag(s, e)}
                 >
                   <line
                     x1={bx + 0.2 * bw}
@@ -1159,11 +1346,8 @@ export const PageCanvas: React.FC<PageCanvasProps> = ({
                   stroke={s.stroke_color}
                   fill={s.fill_color || "transparent"}
                   strokeWidth={s.stroke_width * scale}
-                  style={{ pointerEvents: "auto", cursor: "pointer" }}
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    onSelectItem(s.id, null);
-                  }}
+                  style={{ pointerEvents: "all", cursor: "move", touchAction: "none" }}
+                  onPointerDown={(e) => startShapeDrag(s, e)}
                 />
               );
             }
@@ -1183,11 +1367,8 @@ export const PageCanvas: React.FC<PageCanvasProps> = ({
                   stroke={s.stroke_color}
                   fill={s.fill_color || "transparent"}
                   strokeWidth={s.stroke_width * scale}
-                  style={{ pointerEvents: "auto", cursor: "pointer" }}
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    onSelectItem(s.id, null);
-                  }}
+                  style={{ pointerEvents: "all", cursor: "move", touchAction: "none" }}
+                  onPointerDown={(e) => startShapeDrag(s, e)}
                 />
               );
             }
@@ -1626,16 +1807,14 @@ export const PageCanvas: React.FC<PageCanvasProps> = ({
 
                 {isSelected && (
                   <>
-                    {!inCell && (
-                      <div
-                        className="drag-handle-chip"
-                        title="Drag to move text"
-                        style={top < 22 ? { top: "calc(100% + 2px)", touchAction: "none" } : { touchAction: "none" }}
-                        onPointerDown={(e) => startTextDrag(t, e)}
-                      >
-                        <Move size={10} /> Move
-                      </div>
-                    )}
+                    <div
+                      className="drag-handle-chip"
+                      title="Drag to move text (snaps with line guides)"
+                      style={top < 22 ? { top: "calc(100% + 2px)", touchAction: "none" } : { touchAction: "none" }}
+                      onPointerDown={(e) => startTextDrag(t, e)}
+                    >
+                      <Move size={10} /> Move
+                    </div>
                     <div
                       className="width-resize-handle"
                       title="Drag to adjust wrap width"

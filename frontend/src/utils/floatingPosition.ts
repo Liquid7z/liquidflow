@@ -1,4 +1,9 @@
-import type { EditableTextState } from "../types/editor";
+import type {
+  EditableImageState,
+  EditableShapeState,
+  EditableTextState,
+  TableModel,
+} from "../types/editor";
 
 export interface RectLike {
   left: number;
@@ -336,4 +341,273 @@ export function computeNonOverlappingBarPosition(params: {
   const vpMidY = (viewportRect.top + viewportRect.bottom) / 2;
   const fallbackTop = selMidY > vpMidY ? minY : maxY;
   return { left: alignedX, top: fallbackTop, visible: true, placement: "fallback" };
+}
+
+export interface DragGuideLine {
+  pos: number;
+  label: string;
+  kind: "baseline" | "line" | "edge" | "center";
+}
+
+export interface ActiveDragGuides {
+  active: boolean;
+  box: [number, number, number, number];
+  baselineY?: number;
+  xGuides: DragGuideLine[];
+  yGuides: DragGuideLine[];
+  peerLineYs: number[];
+}
+
+export interface SnapTargetInput {
+  proposedBox: [number, number, number, number];
+  baselineOffset?: number | null;
+  pageWidth: number;
+  pageHeight: number;
+  texts: EditableTextState[];
+  images: EditableImageState[];
+  shapes?: EditableShapeState[];
+  tables: TableModel[];
+  excludeId: string;
+  thresholdPt?: number;
+}
+
+export interface SnapGuideResult {
+  x0: number;
+  y0: number;
+  guides: ActiveDragGuides;
+}
+
+/**
+ * Computes snapped coordinates, active per-line horizontal/vertical alignment guides,
+ * and nearby line baselines for the live ruler and alignment overlay during dragging.
+ */
+export function computeSnapAndReferenceGuides(input: SnapTargetInput): SnapGuideResult {
+  const {
+    proposedBox,
+    baselineOffset,
+    pageWidth,
+    pageHeight,
+    texts,
+    images,
+    shapes = [],
+    tables,
+    excludeId,
+    thresholdPt = 4.0,
+  } = input;
+
+  const w = Math.max(2, proposedBox[2] - proposedBox[0]);
+  const h = Math.max(2, proposedBox[3] - proposedBox[1]);
+  const maxLeft = Math.max(2, pageWidth - w - 2);
+  const maxTop = Math.max(2, pageHeight - h - 2);
+  let nx0 = clamp(proposedBox[0], 2, maxLeft);
+  let ny0 = clamp(proposedBox[1], 2, maxTop);
+
+  interface Candidate {
+    pos: number;
+    label: string;
+    kind: DragGuideLine["kind"];
+  }
+
+  const xTargets: Candidate[] = [
+    { pos: pageWidth / 2, label: "Page Center", kind: "center" },
+    { pos: 36, label: "Margin 36pt", kind: "edge" },
+    { pos: Math.max(36, pageWidth - 36), label: "Right Margin", kind: "edge" },
+  ];
+  const yTargets: Candidate[] = [
+    { pos: pageHeight / 2, label: "Page Mid", kind: "center" },
+    { pos: 36, label: "Top Margin", kind: "edge" },
+    { pos: Math.max(36, pageHeight - 36), label: "Bottom Margin", kind: "edge" },
+  ];
+  const allBaselineYs = new Set<number>();
+
+  for (const t of texts) {
+    if (t.deleted || t.id === excludeId) continue;
+    xTargets.push(
+      { pos: t.bbox[0], label: "Left", kind: "edge" },
+      { pos: (t.bbox[0] + t.bbox[2]) / 2, label: "Center", kind: "center" },
+      { pos: t.bbox[2], label: "Right", kind: "edge" }
+    );
+    if (t.lines && t.lines.length > 0 && !t.modified) {
+      for (const ln of t.lines) {
+        yTargets.push(
+          { pos: ln.bbox[1], label: "Line Top", kind: "line" },
+          { pos: ln.origin[1], label: "Baseline", kind: "baseline" },
+          { pos: ln.bbox[3], label: "Line Bottom", kind: "line" }
+        );
+        xTargets.push(
+          { pos: ln.bbox[0], label: "Line Left", kind: "edge" },
+          { pos: ln.bbox[2], label: "Line Right", kind: "edge" }
+        );
+        allBaselineYs.add(Math.round(ln.origin[1] * 10) / 10);
+      }
+    } else {
+      yTargets.push(
+        { pos: t.bbox[1], label: "Top", kind: "line" },
+        { pos: t.origin[1], label: "Baseline", kind: "baseline" },
+        { pos: t.bbox[3], label: "Bottom", kind: "line" }
+      );
+      allBaselineYs.add(Math.round(t.origin[1] * 10) / 10);
+    }
+  }
+
+  for (const tbl of tables) {
+    for (const cell of tbl.cells) {
+      xTargets.push(
+        { pos: cell.bbox[0], label: "Cell Left", kind: "edge" },
+        { pos: (cell.bbox[0] + cell.bbox[2]) / 2, label: "Col Center", kind: "center" },
+        { pos: cell.bbox[2], label: "Cell Right", kind: "edge" }
+      );
+      yTargets.push(
+        { pos: cell.bbox[1], label: "Row Top", kind: "line" },
+        { pos: (cell.bbox[1] + cell.bbox[3]) / 2, label: "Row Mid", kind: "center" },
+        { pos: cell.bbox[3], label: "Row Bottom", kind: "line" }
+      );
+      allBaselineYs.add(Math.round(cell.bbox[1] * 10) / 10);
+    }
+  }
+
+  for (const im of images) {
+    if (im.deleted || im.id === excludeId) continue;
+    xTargets.push(
+      { pos: im.bbox[0], label: "Img Left", kind: "edge" },
+      { pos: (im.bbox[0] + im.bbox[2]) / 2, label: "Img Center", kind: "center" },
+      { pos: im.bbox[2], label: "Img Right", kind: "edge" }
+    );
+    yTargets.push(
+      { pos: im.bbox[1], label: "Img Top", kind: "edge" },
+      { pos: (im.bbox[1] + im.bbox[3]) / 2, label: "Img Mid", kind: "center" },
+      { pos: im.bbox[3], label: "Img Bottom", kind: "edge" }
+    );
+  }
+
+  for (const s of shapes) {
+    if (s.id === excludeId) continue;
+    xTargets.push(
+      { pos: s.bbox[0], label: "Obj Left", kind: "edge" },
+      { pos: s.bbox[2], label: "Obj Right", kind: "edge" }
+    );
+    yTargets.push(
+      { pos: s.bbox[1], label: "Obj Top", kind: "edge" },
+      { pos: s.bbox[3], label: "Obj Bottom", kind: "edge" }
+    );
+  }
+
+  // Snap horizontally (left, center, right anchors)
+  const xAnchors = [
+    { val: nx0, shift: (target: number) => target },
+    { val: nx0 + w / 2, shift: (target: number) => target - w / 2 },
+    { val: nx0 + w, shift: (target: number) => target - w },
+  ];
+  let bestDx = thresholdPt + 1;
+  let bestX = nx0;
+  for (const anchor of xAnchors) {
+    for (const tgt of xTargets) {
+      const dist = Math.abs(anchor.val - tgt.pos);
+      if (dist < bestDx) {
+        bestDx = dist;
+        bestX = clamp(anchor.shift(tgt.pos), 2, maxLeft);
+      }
+    }
+  }
+  if (bestDx <= thresholdPt) {
+    nx0 = bestX;
+  }
+
+  // Snap vertically (baseline prioritized if present, plus top, mid, bottom)
+  const hasBaseline = typeof baselineOffset === "number" && Number.isFinite(baselineOffset);
+  const yAnchors: { val: number; priority: number; shift: (target: number) => number }[] = [];
+  if (hasBaseline) {
+    yAnchors.push({
+      val: ny0 + (baselineOffset as number),
+      priority: 0,
+      shift: (target: number) => target - (baselineOffset as number),
+    });
+  }
+  yAnchors.push(
+    { val: ny0, priority: 1, shift: (target: number) => target },
+    { val: ny0 + h / 2, priority: 2, shift: (target: number) => target - h / 2 },
+    { val: ny0 + h, priority: 1, shift: (target: number) => target - h }
+  );
+  let bestYScore = thresholdPt + 2;
+  let bestY = ny0;
+  for (const anchor of yAnchors) {
+    for (const tgt of yTargets) {
+      const dist = Math.abs(anchor.val - tgt.pos);
+      if (dist <= thresholdPt) {
+        const score = dist + anchor.priority * 0.35;
+        if (score < bestYScore) {
+          bestYScore = score;
+          bestY = clamp(anchor.shift(tgt.pos), 2, maxTop);
+        }
+      }
+    }
+  }
+  if (bestYScore <= thresholdPt + 1) {
+    ny0 = bestY;
+  }
+
+  // Collect exact matches for snapped position (dedup within 0.8pt)
+  const matchEps = 0.8;
+  const xGuides: DragGuideLine[] = [];
+  const xAnchorVals = [
+    { val: nx0, prefix: "L" },
+    { val: nx0 + w / 2, prefix: "C" },
+    { val: nx0 + w, prefix: "R" },
+  ];
+  for (const a of xAnchorVals) {
+    for (const tgt of xTargets) {
+      if (Math.abs(a.val - tgt.pos) <= matchEps) {
+        if (!xGuides.some((g) => Math.abs(g.pos - tgt.pos) < 1.2)) {
+          xGuides.push({
+            pos: tgt.pos,
+            label: `${tgt.label} ${Math.round(tgt.pos)}pt`,
+            kind: tgt.kind,
+          });
+        }
+        break;
+      }
+    }
+  }
+
+  const yGuides: DragGuideLine[] = [];
+  const yAnchorVals = [
+    ...(hasBaseline ? [{ val: ny0 + (baselineOffset as number) }] : []),
+    { val: ny0 },
+    { val: ny0 + h / 2 },
+    { val: ny0 + h },
+  ];
+  for (const a of yAnchorVals) {
+    for (const tgt of yTargets) {
+      if (Math.abs(a.val - tgt.pos) <= matchEps) {
+        if (!yGuides.some((g) => Math.abs(g.pos - tgt.pos) < 1.2)) {
+          yGuides.push({
+            pos: tgt.pos,
+            label: `${tgt.label} ${Math.round(tgt.pos)}pt`,
+            kind: tgt.kind,
+          });
+        }
+        break;
+      }
+    }
+  }
+
+  // Nearby per-line baselines (within 95pt vertically) for continuous line reference feel
+  const midY = ny0 + h / 2;
+  const peerLineYs = Array.from(allBaselineYs)
+    .filter((by) => Math.abs(by - midY) <= 95 && !yGuides.some((g) => Math.abs(g.pos - by) < 1.5))
+    .sort((a, b) => Math.abs(a - midY) - Math.abs(b - midY))
+    .slice(0, 14);
+
+  return {
+    x0: nx0,
+    y0: ny0,
+    guides: {
+      active: true,
+      box: [nx0, ny0, nx0 + w, ny0 + h],
+      baselineY: hasBaseline ? ny0 + (baselineOffset as number) : undefined,
+      xGuides: xGuides.slice(0, 4),
+      yGuides: yGuides.slice(0, 4),
+      peerLineYs,
+    },
+  };
 }

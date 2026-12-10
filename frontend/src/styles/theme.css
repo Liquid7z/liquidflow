@@ -666,7 +666,7 @@ body,
 
 .existing-text-box.in-cell.editing,
 .existing-text-box.in-cell.selected {
-  overflow: hidden;
+  overflow: visible;
 }
 
 .existing-text-box.modified:not(.editing) {
@@ -714,13 +714,13 @@ body,
 
 .drag-handle-chip {
   position: absolute;
-  top: -17px;
+  top: -18px;
   left: -1px;
-  height: 17px;
-  padding: 0 6px;
+  height: 18px;
+  padding: 0 7px;
   background: var(--ff-primary);
   color: #ffffff;
-  border-radius: 3px 3px 0 0;
+  border-radius: 4px 4px 0 0;
   font-size: 10px;
   font-weight: 600;
   display: inline-flex;
@@ -728,6 +728,8 @@ body,
   gap: 3px;
   cursor: move;
   user-select: none;
+  z-index: 26;
+  box-shadow: 0 2px 6px rgba(79, 70, 229, 0.25);
 }
 
 .width-resize-handle {
@@ -1203,4 +1205,200 @@ body,
     padding: 4px 7px;
     font-size: 11px;
   }
+}
+
+/* Live PDF Ruler & Per-Line Alignment Reference Overlay */
+.drag-ruler-overlay {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  z-index: 34;
+  overflow: hidden;
+}
+
+.pdf-ruler-top {
+  position: absolute;
+  top: 0;
+  left: 0;
+  right: 0;
+  height: 20px;
+  background: rgba(248, 250, 252, 0.94);
+  border-bottom: 1px solid #cbd5e1;
+  backdrop-filter: blur(4px);
+  z-index: 36;
+}
+
+.pdf-ruler-left {
+  position: absolute;
+  top: 20px;
+  left: 0;
+  bottom: 0;
+  width: 22px;
+  background: rgba(248, 250, 252, 0.94);
+  border-right: 1px solid #cbd5e1;
+  backdrop-filter: blur(4px);
+  z-index: 36;
+}
+
+.ruler-tick-x {
+  position: absolute;
+  bottom: 0;
+  width: 1px;
+  height: 5px;
+  background: #94a3b8;
+}
+.ruler-tick-x.major {
+  height: 10px;
+  background: #475569;
+}
+.ruler-label-x {
+  position: absolute;
+  top: -8px;
+  left: 3px;
+  font-size: 9px;
+  font-weight: 600;
+  color: #475569;
+  font-variant-numeric: tabular-nums;
+}
+
+.ruler-tick-y {
+  position: absolute;
+  right: 0;
+  height: 1px;
+  width: 5px;
+  margin-top: -20px;
+  background: #94a3b8;
+}
+.ruler-tick-y.major {
+  width: 10px;
+  background: #475569;
+}
+.ruler-label-y {
+  position: absolute;
+  right: 9px;
+  top: 2px;
+  font-size: 8.5px;
+  font-weight: 600;
+  color: #475569;
+  font-variant-numeric: tabular-nums;
+}
+
+.ruler-span-x {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  background: rgba(79, 70, 229, 0.22);
+  border-left: 1.5px solid #4f46e5;
+  border-right: 1.5px solid #4f46e5;
+}
+
+.ruler-span-y {
+  position: absolute;
+  left: 0;
+  right: 0;
+  margin-top: -20px;
+  background: rgba(79, 70, 229, 0.22);
+  border-top: 1.5px solid #4f46e5;
+  border-bottom: 1.5px solid #4f46e5;
+}
+
+.ruler-baseline-tick {
+  position: absolute;
+  left: 0;
+  right: 0;
+  height: 2px;
+  margin-top: -20px;
+  background: #e11d48;
+}
+
+.ruler-readout-pill {
+  position: absolute;
+  top: 2px;
+  background: #1e293b;
+  color: #f8fafc;
+  font-size: 9.5px;
+  font-weight: 600;
+  padding: 1px 6px;
+  border-radius: 4px;
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+  z-index: 38;
+}
+
+.peer-line-guide {
+  position: absolute;
+  left: 22px;
+  right: 0;
+  height: 0;
+  border-top: 1px dotted rgba(99, 102, 241, 0.36);
+}
+.peer-line-tag {
+  position: absolute;
+  right: 6px;
+  top: -11px;
+  font-size: 8.5px;
+  font-weight: 600;
+  color: rgba(79, 70, 229, 0.72);
+  background: rgba(255, 255, 255, 0.85);
+  padding: 0 3px;
+  border-radius: 2px;
+}
+
+.active-line-guide-h {
+  position: absolute;
+  left: 22px;
+  right: 0;
+  height: 0;
+  border-top: 1px dashed rgba(79, 70, 229, 0.55);
+}
+
+.active-baseline-guide-h {
+  position: absolute;
+  left: 22px;
+  right: 0;
+  height: 0;
+  border-top: 1.5px dashed rgba(225, 29, 72, 0.78);
+}
+
+.snap-guide-h {
+  position: absolute;
+  left: 22px;
+  right: 0;
+  height: 0;
+  border-top: 1.5px dashed #4f46e5;
+  z-index: 35;
+}
+.snap-guide-h.baseline {
+  border-top-color: #e11d48;
+}
+
+.snap-guide-v {
+  position: absolute;
+  top: 20px;
+  bottom: 0;
+  width: 0;
+  border-left: 1.5px dashed #4f46e5;
+  z-index: 35;
+}
+
+.guide-pill {
+  position: absolute;
+  left: 8px;
+  top: -16px;
+  background: #4f46e5;
+  color: #ffffff;
+  font-size: 9.5px;
+  font-weight: 600;
+  padding: 1px 6px;
+  border-radius: 4px;
+  white-space: nowrap;
+  box-shadow: 0 2px 5px rgba(15, 23, 42, 0.16);
+}
+.guide-pill.baseline {
+  background: #e11d48;
+  left: 118px;
+}
+.guide-pill.vertical {
+  top: 8px;
+  left: 6px;
 }
