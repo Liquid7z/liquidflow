@@ -1,0 +1,27 @@
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+.pytest_cache/
+*.egg-info/
+.venv/
+venv/
+
+# Node & build artifacts
+frontend/node_modules/
+frontend/dist/
+node_modules/
+dist/
+
+# Environment & credentials
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+
+# Temporary / generated test files & private PDFs
+*.pdf
+tmp_*
+scratch/
+paperflow_sessions/

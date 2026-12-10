@@ -1,80 +1,45 @@
-# PAPERFLOW
+# Paperflow — Precision PDF Editor
 
-Your Documents. Your Control.
+A locally runnable, Windows-optimized PDF studio featuring **true PDF content-stream editing** (never covering text with white rectangles), **table & grid-cell geometry preservation**, and **word/line/cell-level direct editing**.
 
-A premium, privacy-conscious document workspace.
+## Features
+- **Advanced Table & Cell Detection**: Automatically detects tables, grid lines, cell boundaries, background shading, merged cells (`colspan`/`rowspan`), horizontal alignment (`left`/`center`/`right`), vertical alignment (`top`/`middle`/`bottom`), cell padding, and multiline cell wrapping while preserving table borders and row/column dimensions.
+- **Direct Existing PDF Text Editing**: Click any existing word, line, paragraph, or table cell (`Smart / Cell`, `Word`, `Line`, `Block` modes) to edit content directly in place; change font family (Document embedded fonts, Standard Base-14, or Windows System Fonts), font size (including auto-fit shrink inside table cells), color, bold, italic, horizontal/vertical alignment, line spacing, and drag to reposition inside page bounds.
+- **True PDF Content-Stream Rewriting**: Uses MuPDF (`PyMuPDF`) content-stream redaction (`fill=None`, `PDF_REDACT_IMAGE_NONE`, `PDF_REDACT_LINE_ART_NONE`) to strip replaced text operators cleanly while preserving underlying backgrounds, borders, vectors, and unrelated text.
+- **Embedded Subset Font Detection**: Inspects embedded font buffers and `/ToUnicode` CMaps via `fontTools`/`PyMuPDF` and warns when newly typed characters are missing from a subsetted font, offering instant font replacement.
+- **Existing & New Image Manipulation**: Select existing PDF raster images to **replace, move, resize, rotate, duplicate, or delete** them directly in the PDF content stream.
+- **Scanned PDF Detection & Offline Windows OCR**: Automatically detects image-only scans and runs native `Windows.Media.Ocr` to extract editable text blocks with OpenCV background inpainting and an embedded searchable OCR layer.
+- **Full Editing Suite**: Links, Form fields (text, multiline, checkbox, dropdown), Signatures (type, draw, upload), Stamps, Whiteout, Shapes (rectangle, ellipse, line, arrow), Annotations (highlight, underline, strikeout, freehand ink, comments), Find & Replace, Page Thumbnails & Reorder/Rotate/Insert/Delete, Zoom at any time, Undo/Redo & Edit History, and Save / Download / Reopen round-trip verification.
 
-## Milestones Completed
+## Quick Start (Local)
+1. Install Python 3.11+ dependencies:
+   ```bash
+   pip install -r requirements.txt
+   ```
+2. Build the frontend if needed:
+   ```bash
+   cd frontend && npm ci && npm run build
+   ```
+3. Launch locally:
+   ```bash
+   python run.py
+   ```
+   Or double-click `run.bat` on Windows to open at `http://127.0.0.1:8765`.
 
-- [x] **Milestone 1**: Foundation — Project structure, design system, responsive homepage, navigation, tools directory
-- [x] **Milestone 2**: Core PDF Engine — Upload system, PDF preview, Merge, Split tools
-- [x] **Milestone 3**: Advanced PDF Utilities — 7 new tools (Compression, Rotation, Delete, Reorder, Extract, Watermark, Page Numbers)
+## Public Web & Docker Deployment
+Paperflow isolates each user's documents inside per-browser signed HttpOnly workspaces (`pf_ws`), validates PDF signatures/page/size limits, sweeps expired temporary sessions automatically, and works across desktop, tablet, and mobile browsers.
 
-## Tech Stack
+1. Configure environment variables from [`.env.example`](.env.example) (set `PAPERFLOW_SECRET_KEY` and `PAPERFLOW_COOKIE_SECURE=true` behind HTTPS).
+2. Build and run with Docker Compose:
+   ```bash
+   docker compose up --build -d
+   ```
+   Or run directly with Uvicorn:
+   ```bash
+   uvicorn backend.app:app --host 0.0.0.0 --port 8000 --workers 2 --proxy-headers
+   ```
 
-- **Framework**: Next.js 14 (App Router)
-- **Language**: TypeScript (strict mode)
-- **Styling**: Tailwind CSS with custom design system
-- **Animations**: Framer Motion
-- **Icons**: Lucide React
-- **PDF Processing**: pdf-lib, pdfjs-dist
-- **ZIP Generation**: jszip
-
-## Available Tools (9 Total)
-
-### Organize & Split
-1. **Merge PDF** — Combine multiple PDFs into one
-2. **Split PDF** — Extract pages or split into separate documents
-3. **Rotate PDF** — 90°, 180°, 270° rotation
-4. **Delete Pages** — Remove selected pages from PDF
-5. **Reorder Pages** — Drag-and-drop page reordering
-6. **Extract Pages** — Extract custom page ranges
-
-### Convert Formats
-7. **PDF to Word** — Convert to editable .docx
-8. **Word to PDF** — Convert .docx to PDF
-9. **PDF to JPG** — Extract pages as images
-10. **JPG to PDF** — Convert images to PDF
-
-### Optimize
-11. **Compress PDF** — Low/Medium/High compression levels
-
-### Edit & Security
-12. **Add Watermark** — Text watermark with opacity/size/rotation
-13. **Add Page Numbers** — Custom position/font/starting number
-14. **Edit PDF** — Add text, shapes, highlights, annotations
-
-### OCR
-15. **OCR PDF** — Extract text from scanned documents
-
-## Quick Start
-
-1. `npm install`
-2. `npm run dev`
-3. Open [http://localhost:3000](http://localhost:3000)
-
-## Build
-
-- `npm run build` — Production build
-- `npm run lint` — Linting checks
-
-## Design Philosophy
-
-PAPERFLOW is a premium, privacy-conscious document workspace. Key principles:
-
-- **Local-first processing**: Documents stay in your browser; nothing is uploaded externally unless necessary
-- **Professional aesthetics**: Minimalist, spacious layouts with strong typography
-- **Consistent UI**: All tools share the same visual language (upload → preview → process → download)
-- **No registration for basic tools**: Use all core functionality instantly
-- **Privacy by design**: Files transmitted over HTTPS, permanently deleted after processing
-
-## Privacy
-
-- Files are encrypted in transit (HTTPS)
-- Files are permanently deleted from temporary storage after processing
-- No documents are stored on our servers
-- No account required for basic PDF operations
-
-## License
-
-© 2026 PAPERFLOW Workspace. All rights reserved. Your Documents. Your Control.
+## Tests
+```bash
+python -m pytest -v backend/tests
+```
