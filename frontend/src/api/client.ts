@@ -6,7 +6,10 @@ import type {
   SaveResult,
 } from "../types/editor";
 
-const RAW_API_BASE = (import.meta.env.VITE_API_BASE_URL || "").trim().replace(/\/+$/, "");
+const RAW_API_BASE = (import.meta.env.VITE_API_BASE_URL || "")
+  .trim()
+  .replace(/\/+$/, "")
+  .replace(/\/api$/i, "");
 const WS_STORAGE_KEY = "paperflow_ws_token";
 
 let memoryWsToken: string | null = null;
@@ -88,7 +91,7 @@ async function extractApiError(res: Response, fallback: string): Promise<string>
     }
   }
   if ((res.status === 404 || res.status === 405) && isNonLocalhostWithoutBase()) {
-    return `PDF backend API endpoint not found (HTTP ${res.status}). Configure VITE_API_BASE_URL in Vercel to point to your deployed FastAPI backend.`;
+    return `PDF backend is not connected (HTTP ${res.status} from ${window.location.origin}). Deploy the Paperflow FastAPI backend and set VITE_API_BASE_URL in Vercel Environment Variables, then redeploy.`;
   }
   if (res.status === 502 || res.status === 503 || res.status === 504) {
     return `PDF processing backend is temporarily unavailable or timed out (HTTP ${res.status}). Please retry in a few seconds.`;

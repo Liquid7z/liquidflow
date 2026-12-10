@@ -30,15 +30,17 @@ A locally runnable, Windows-optimized PDF studio featuring **true PDF content-st
 Because Vercel Serverless Functions enforce a 4.5 MB upload payload cap and cannot package native PDF/image libraries cleanly, deploy the **FastAPI PDF backend** on a container/Python host (Render, Railway, Fly.io, Google Cloud Run, or Docker) and deploy the **React frontend** on Vercel:
 
 ### Backend Environment Variables (Render / Railway / Docker / Cloud Run)
+Deploy the backend Docker container (or one-click via [render.yaml](render.yaml)) and set:
 - `PAPERFLOW_SECRET_KEY`: Long random signing secret (e.g., `openssl rand -hex 32`)
 - `PAPERFLOW_COOKIE_SECURE=true`
 - `PAPERFLOW_COOKIE_SAMESITE=none`
-- `PAPERFLOW_ALLOWED_ORIGINS=https://your-app.vercel.app` *(optional: `PAPERFLOW_ALLOWED_ORIGIN_REGEX` defaults to `^https://[a-zA-Z0-9-]+\.vercel\.app$`)*.
+- `PAPERFLOW_ALLOWED_ORIGINS=https://paperflow-umber.vercel.app`
+- `PAPERFLOW_ALLOWED_ORIGIN_REGEX=^https://paperflow-[a-zA-Z0-9-]+\.vercel\.app$` *(allows production + Vercel preview deployments)*
 - `PAPERFLOW_MAX_UPLOAD_MB=50`
 - `PAPERFLOW_SESSION_TTL_SECONDS=3600`
 
 ### Vercel Frontend Environment Variables
-- `VITE_API_BASE_URL=https://your-backend-host.example.com` *(no trailing slash; root [vercel.json](vercel.json) builds `frontend/` cleanly)*.
+- `VITE_API_BASE_URL=https://<your-deployed-backend-host>` *(e.g., `https://paperflow-api.onrender.com` — no trailing slash; if omitted, browser POST `/api/*` requests hit Vercel's static CDN rewrite and return HTTP 405 Method Not Allowed)*.
 
 ### Docker Compose
 ```bash

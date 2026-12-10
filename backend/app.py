@@ -66,6 +66,26 @@ app = FastAPI(
     lifespan=lifespan,
 )
 
+
+@app.middleware("http")
+async def normalize_api_and_security_headers(request: Request, call_next):
+    path = request.scope.get("path", "")
+    if path.startswith("/api/") and len(path) > 5 and path.endswith("/"):
+        stripped = path.rstrip("/")
+        if stripped:
+            request.scope["path"] = stripped
+            request.scope["raw_path"] = stripped.encode("ascii", errors="ignore")
+    resp: Response = await call_next(request)
+    resp.headers.setdefault("X-Content-Type-Options", "nosniff")
+    resp.headers.setdefault("X-Frame-Options", "SAMEORIGIN")
+    resp.headers.setdefault("Referrer-Policy", "strict-origin-when-cross-origin")
+    resp.headers.setdefault("Permissions-Policy", "camera=(), microphone=(), geolocation=()")
+    if (request.scope.get("path") or "").startswith("/api/documents"):
+        resp.headers["Cache-Control"] = "no-store, private"
+    return resp
+
+
+# Register CORS outermost so preflight and error responses always receive CORS headers
 app.add_middleware(
     CORSMiddleware,
     allow_origins=ALLOWED_ORIGINS,
@@ -75,18 +95,6 @@ app.add_middleware(
     allow_headers=["*"],
     expose_headers=["Content-Disposition", "X-Workspace-Token"],
 )
-
-
-@app.middleware("http")
-async def security_headers_middleware(request: Request, call_next):
-    resp: Response = await call_next(request)
-    resp.headers.setdefault("X-Content-Type-Options", "nosniff")
-    resp.headers.setdefault("X-Frame-Options", "SAMEORIGIN")
-    resp.headers.setdefault("Referrer-Policy", "strict-origin-when-cross-origin")
-    resp.headers.setdefault("Permissions-Policy", "camera=(), microphone=(), geolocation=()")
-    if request.url.path.startswith("/api/documents"):
-        resp.headers["Cache-Control"] = "no-store, private"
-    return resp
 
 
 def _extract_verified_owner(request: Request) -> str | None:
@@ -550,7 +558,16 @@ def reopen_saved_document(request: Request, response: Response, doc_id: str) -> 
     return model
 
 
-# Serve built frontend if present
+@app.api_route(
+    "/api/{rest_of_path:path}",
+    methods=["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
+    include_in_schema=False,
+)
+def api_not_found(rest_of_path: str) -> Response:
+    raise HTTPException(status_code=404, detail=f"API endpoint '/api/{rest_of_path}' not found")
+
+
+# Serve built frontend if present (API fallback above prevents StaticFiles 405 on unknown /api/*)
 FRONTEND_DIST = Path(__file__).resolve().parent.parent / "frontend" / "dist"
 if FRONTEND_DIST.exists():
     app.mount("/", StaticFiles(directory=str(FRONTEND_DIST), html=True), name="frontend")

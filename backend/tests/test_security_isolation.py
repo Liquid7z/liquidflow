@@ -243,3 +243,25 @@ def test_cross_origin_vercel_cors_and_workspace_token_without_cookies() -> None:
         f"/api/documents/{did}",
         headers={"Origin": vercel_origin, "X-Workspace-Token": token},
     ).json()["status"] == "closed"
+
+
+def test_api_trailing_slash_and_no_static_405_fallback() -> None:
+    """Ensure trailing slashes on /api/* work and unmatched /api/* POSTs return JSON 404 rather than StaticFiles 405."""
+    c = TestClient(app)
+    vercel_origin = "https://paperflow-umber.vercel.app"
+
+    up = c.post(
+        "/api/documents/upload/",
+        headers={"Origin": vercel_origin},
+        files={"file": ("trailing.pdf", _make_pdf("Trailing Slash OK"), "application/pdf")},
+    )
+    assert up.status_code == 200
+    assert up.headers.get("access-control-allow-origin") == vercel_origin
+    did = up.json()["doc_id"]
+    tok = up.headers.get("x-workspace-token") or up.json().get("ws_token")
+    c.delete(f"/api/documents/{did}", headers={"X-Workspace-Token": tok})
+
+    missing = c.post("/api/does-not-exist", headers={"Origin": vercel_origin})
+    assert missing.status_code == 404
+    assert missing.headers.get("access-control-allow-origin") == vercel_origin
+    assert "not found" in missing.json()["detail"].lower()
