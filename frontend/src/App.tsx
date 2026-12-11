@@ -238,7 +238,7 @@ export const App: React.FC = () => {
 
   const [theme, setTheme] = useState<"light" | "dark" | "sepia">(() => {
     try {
-      const saved = localStorage.getItem("paperflow_theme");
+      const saved = localStorage.getItem("pagesense_theme") || localStorage.getItem("paperflow_theme");
       if (saved === "light" || saved === "dark" || saved === "sepia") return saved;
       if (typeof window !== "undefined" && window.matchMedia?.("(prefers-color-scheme: dark)").matches) {
         return "dark";
@@ -252,7 +252,7 @@ export const App: React.FC = () => {
   useEffect(() => {
     document.documentElement.dataset.theme = theme;
     try {
-      localStorage.setItem("paperflow_theme", theme);
+      localStorage.setItem("pagesense_theme", theme);
     } catch {
       // Ignore storage access errors
     }
@@ -1296,21 +1296,15 @@ export const App: React.FC = () => {
             }
           }}
         >
-          <svg width="28" height="28" viewBox="0 0 28 28" fill="none" aria-hidden="true">
-            <defs>
-              <linearGradient id="pf-grad" x1="0" y1="0" x2="28" y2="28" gradientUnits="userSpaceOnUse">
-                <stop offset="0%" stopColor="#4F46E5" />
-                <stop offset="100%" stopColor="#2563EB" />
-              </linearGradient>
-            </defs>
-            <rect width="28" height="28" rx="7" fill="url(#pf-grad)" />
-            <path d="M8.5 6.5H16.5L20.5 10.5V21.5H8.5V6.5Z" stroke="white" strokeWidth="1.6" strokeLinejoin="round" />
-            <path d="M16.5 6.5V10.5H20.5" stroke="white" strokeWidth="1.6" strokeLinejoin="round" />
-            <path d="M10.8 14.5C12.2 13.1 13.7 13.1 15 14.5C16.3 15.9 17.6 15.9 18.8 14.5" stroke="white" strokeWidth="1.6" strokeLinecap="round" />
-            <path d="M10.8 18.2H16.2" stroke="white" strokeWidth="1.6" strokeLinecap="round" />
+          <svg width="26" height="26" viewBox="0 0 32 32" fill="none" aria-hidden="true">
+            <rect width="32" height="32" rx="5" fill="#18181b" />
+            <path d="M9 7h10l4 4v14H9V7z" stroke="#fafaf9" strokeWidth="1.75" strokeLinejoin="miter" />
+            <path d="M19 7v4h4" stroke="#fafaf9" strokeWidth="1.75" strokeLinejoin="miter" />
+            <path d="M12 14h7" stroke="#fafaf9" strokeWidth="1.6" strokeLinecap="square" />
+            <circle cx="14.5" cy="19.5" r="2.2" fill="#ea580c" />
           </svg>
-          <span className="brand-name">Paperflow</span>
-          <span className="brand-badge">Precision PDF Editor</span>
+          <span className="brand-name">PageSense</span>
+          <span className="brand-sub">Studio</span>
         </div>
 
         <div className="header-meta">

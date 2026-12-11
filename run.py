@@ -30,7 +30,7 @@ def _open_window(url: str) -> None:
 
 
 def main() -> None:
-    parser = argparse.ArgumentParser(description="Run Paperflow — Precision PDF Editor")
+    parser = argparse.ArgumentParser(description="Run PageSense — Precision PDF Editor")
     parser.add_argument("--host", default=os.environ.get("HOST", "127.0.0.1"))
     parser.add_argument("--port", type=int, default=int(os.environ.get("PORT", "8765")))
     parser.add_argument("--workers", type=int, default=int(os.environ.get("WEB_CONCURRENCY", "1")))

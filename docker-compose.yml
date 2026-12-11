@@ -1,21 +1,21 @@
 services:
-  paperflow:
+  pagesense:
     build: .
     ports:
       - "8000:8000"
     environment:
       PORT: "8000"
       WEB_CONCURRENCY: "2"
-      PAPERFLOW_SESSION_TTL_SECONDS: "3600"
-      PAPERFLOW_MAX_UPLOAD_MB: "50"
-      PAPERFLOW_MAX_PAGES: "250"
-      PAPERFLOW_MAX_SESSIONS: "500"
-      PAPERFLOW_COOKIE_SECURE: "false"
+      PAGESENSE_SESSION_TTL_SECONDS: "3600"
+      PAGESENSE_MAX_UPLOAD_MB: "50"
+      PAGESENSE_MAX_PAGES: "250"
+      PAGESENSE_MAX_SESSIONS: "500"
+      PAGESENSE_COOKIE_SECURE: "false"
       # Set a persistent 64-char secret in production!
-      # PAPERFLOW_SECRET_KEY: "replace-with-long-random-secret"
+      # PAGESENSE_SECRET_KEY: "replace-with-long-random-secret"
     volumes:
-      - paperflow_tmp:/tmp/paperflow_sessions
+      - pagesense_tmp:/tmp/pagesense_sessions
     restart: unless-stopped
 
 volumes:
-  paperflow_tmp:
+  pagesense_tmp:

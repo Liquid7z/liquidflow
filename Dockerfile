@@ -10,7 +10,7 @@ RUN npm run build
 FROM python:3.11-slim AS runtime
 ENV PYTHONDONTWRITEBYTECODE=1 \
     PYTHONUNBUFFERED=1 \
-    PAPERFLOW_DATA_DIR=/tmp/paperflow_sessions \
+    PAGESENSE_DATA_DIR=/tmp/pagesense_sessions \
     PORT=8000
 
 RUN apt-get update && apt-get install -y --no-install-recommends \
@@ -28,8 +28,8 @@ COPY run.py ./run.py
 COPY --from=frontend-builder /app/frontend/dist ./frontend/dist
 
 RUN useradd --create-home --shell /bin/bash appuser \
-    && mkdir -p /tmp/paperflow_sessions \
-    && chown -R appuser:appuser /app /tmp/paperflow_sessions
+    && mkdir -p /tmp/pagesense_sessions \
+    && chown -R appuser:appuser /app /tmp/pagesense_sessions
 
 USER appuser
 EXPOSE 8000

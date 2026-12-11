@@ -1,24 +1,24 @@
 services:
   - type: web
-    name: paperflow-api
+    name: pagesense-api
     runtime: docker
     dockerfilePath: ./Dockerfile
     healthCheckPath: /api/health
     autoDeploy: true
     envVars:
-      - key: PAPERFLOW_SECRET_KEY
+      - key: PAGESENSE_SECRET_KEY
         generateValue: true
-      - key: PAPERFLOW_COOKIE_SECURE
+      - key: PAGESENSE_COOKIE_SECURE
         value: "true"
-      - key: PAPERFLOW_COOKIE_SAMESITE
+      - key: PAGESENSE_COOKIE_SAMESITE
         value: "none"
-      - key: PAPERFLOW_ALLOWED_ORIGINS
+      - key: PAGESENSE_ALLOWED_ORIGINS
         value: "https://paperflow-umber.vercel.app"
-      - key: PAPERFLOW_ALLOWED_ORIGIN_REGEX
-        value: "^https://paperflow-[a-zA-Z0-9-]+\\.vercel\\.app$"
-      - key: PAPERFLOW_MAX_UPLOAD_MB
+      - key: PAGESENSE_ALLOWED_ORIGIN_REGEX
+        value: "^https://(pagesense|paperflow)-[a-zA-Z0-9-]+\\.vercel\\.app$"
+      - key: PAGESENSE_MAX_UPLOAD_MB
         value: "50"
-      - key: PAPERFLOW_SESSION_TTL_SECONDS
+      - key: PAGESENSE_SESSION_TTL_SECONDS
         value: "3600"
       - key: WEB_CONCURRENCY
         value: "2"

@@ -1,1 +1,1 @@
-"""Paperflow Precision PDF Editor engine."""
+"""PageSense Precision PDF Editor engine."""

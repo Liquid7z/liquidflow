@@ -10,7 +10,7 @@ const RAW_API_BASE = (import.meta.env.VITE_API_BASE_URL || "")
   .trim()
   .replace(/\/+$/, "")
   .replace(/\/api$/i, "");
-const WS_STORAGE_KEY = "paperflow_ws_token";
+const WS_STORAGE_KEY = "pagesense_ws_token";
 
 let memoryWsToken: string | null = null;
 
@@ -91,7 +91,7 @@ async function extractApiError(res: Response, fallback: string): Promise<string>
     }
   }
   if ((res.status === 404 || res.status === 405) && isNonLocalhostWithoutBase()) {
-    return `PDF backend is not connected (HTTP ${res.status} from ${window.location.origin}). Deploy the Paperflow FastAPI backend and set VITE_API_BASE_URL in Vercel Environment Variables, then redeploy.`;
+    return `PDF backend is not connected (HTTP ${res.status} from ${window.location.origin}). Deploy the PageSense FastAPI backend and set VITE_API_BASE_URL in Vercel Environment Variables, then redeploy.`;
   }
   if (res.status === 502 || res.status === 503 || res.status === 504) {
     return `PDF processing backend is temporarily unavailable or timed out (HTTP ${res.status}). Please retry in a few seconds.`;

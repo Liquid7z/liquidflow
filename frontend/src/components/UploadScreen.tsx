@@ -1,5 +1,5 @@
 import React, { useRef, useState } from "react";
-import { FilePlus2, FileText, Grid, ScanText, Upload } from "lucide-react";
+import { FilePlus2, Upload } from "lucide-react";
 
 interface UploadScreenProps {
   loading: boolean;
@@ -24,96 +24,72 @@ export const UploadScreen: React.FC<UploadScreenProps> = ({
 
   return (
     <div className="upload-screen">
-      <h1 className="upload-hero-title">Paperflow — Precision PDF Editor</h1>
-      <p className="upload-hero-sub">
-        Direct content-stream editing, precision table cell layout, and secure isolated temporary workspaces across desktop, tablet &amp; mobile
-      </p>
-
-      <div
-        className={`upload-dropzone ${dragging ? "dragging" : ""}`}
-        onDragOver={(e) => {
-          e.preventDefault();
-          setDragging(true);
-        }}
-        onDragLeave={() => setDragging(false)}
-        onDrop={(e) => {
-          e.preventDefault();
-          setDragging(false);
-          handleFiles(e.dataTransfer.files);
-        }}
-      >
-        <input
-          ref={inputRef}
-          type="file"
-          accept=".pdf,application/pdf"
-          style={{ display: "none" }}
-          onChange={(e) => handleFiles(e.target.files)}
-        />
-
-        <button
-          type="button"
-          className="btn-brand-primary"
-          disabled={loading}
-          onClick={() => inputRef.current?.click()}
-        >
-          <Upload size={19} />
-          {loading ? "Analyzing PDF structure..." : "Open PDF Document"}
-        </button>
-
-        <div>
-          <button
-            type="button"
-            className="blank-link"
-            disabled={loading}
-            onClick={onCreateBlank}
-          >
-            <FilePlus2 size={14} style={{ verticalAlign: "-2px", marginRight: 5 }} />
-            or start with a blank document
-          </button>
-        </div>
-
-        <p className="upload-note">
-          Drag &amp; drop or tap to choose a PDF — academic transcripts, invoices, certificates, multi-column reports, or scanned documents. Your files stay private to your browser session and auto-expire.
+      <div className="workbench-card">
+        <div className="workbench-kicker">PAGESENSE DOCUMENT WORKBENCH</div>
+        <h1 className="upload-hero-title">Open a PDF to edit directly</h1>
+        <p className="upload-hero-sub">
+          True content-stream text editing, table cell geometry preservation, image transforms, and local OCR.
         </p>
 
-        {error && (
-          <div
-            style={{
-              marginTop: 14,
-              padding: "10px 14px",
-              borderRadius: 8,
-              background: "#fef2f2",
-              border: "1px solid #fecaca",
-              color: "#b91c1c",
-              fontSize: 13,
-            }}
-          >
-            {error}
-          </div>
-        )}
-      </div>
+        <div
+          className={`upload-dropzone ${dragging ? "dragging" : ""}`}
+          onDragOver={(e) => {
+            e.preventDefault();
+            setDragging(true);
+          }}
+          onDragLeave={() => setDragging(false)}
+          onDrop={(e) => {
+            e.preventDefault();
+            setDragging(false);
+            handleFiles(e.dataTransfer.files);
+          }}
+        >
+          <input
+            ref={inputRef}
+            type="file"
+            accept=".pdf,application/pdf"
+            style={{ display: "none" }}
+            onChange={(e) => handleFiles(e.target.files)}
+          />
 
-      <div className="feature-grid">
-        <div className="feature-card">
-          <h4>
-            <Grid size={15} color="#4f46e5" />
-            Table &amp; Cell Precision
-          </h4>
-          <p>Detects rows, columns, merged cells, padding, and alignment. Edits stay cleanly bounded inside cells without breaking borders.</p>
+          <div className="upload-actions-row">
+            <button
+              type="button"
+              className="btn-brand-primary"
+              disabled={loading}
+              onClick={() => inputRef.current?.click()}
+            >
+              <Upload size={16} />
+              {loading ? "Parsing PDF structure..." : "Open PDF Document"}
+            </button>
+
+            <button
+              type="button"
+              className="blank-link"
+              disabled={loading}
+              onClick={onCreateBlank}
+            >
+              <FilePlus2 size={15} />
+              or start with a blank document
+            </button>
+          </div>
+
+          <p className="upload-note">
+            Drop a file here or browse from disk — transcripts, invoices, forms, certificates, or scans. Workspaces are isolated per session.
+          </p>
+
+          {error && (
+            <div className="upload-error-box">
+              {error}
+            </div>
+          )}
         </div>
-        <div className="feature-card">
-          <h4>
-            <FileText size={15} color="#4f46e5" />
-            Word, Line &amp; Block Modes
-          </h4>
-          <p>Select individual words, lines, paragraphs, or table cells while preserving original fonts, sizes, weights, and baselines.</p>
-        </div>
-        <div className="feature-card">
-          <h4>
-            <ScanText size={15} color="#4f46e5" />
-            Images &amp; Offline OCR
-          </h4>
-          <p>Replace, move, resize, rotate, or delete embedded images, and turn scanned PDFs into editable text with Windows OCR.</p>
+
+        <div className="workbench-specs">
+          <span>Word · Line · Cell Selection</span>
+          <span>Embedded Font Analysis</span>
+          <span>Live Snap Rulers</span>
+          <span>Offline OCR</span>
         </div>
       </div>
     </div>
