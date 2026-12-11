@@ -359,16 +359,24 @@ def _detect_pymupdf_fallback_tables(
     page: pymupdf.Page,
     page_index: int,
     existing_tables: list[DetectedTable],
+    h_seg_count: int = 2,
 ) -> list[DetectedTable]:
     """
     Supplement vector grid detection with PyMuPDF's table finder for horizontal-ruled or
     borderless tables (common in invoices or modern financial tables without vertical borders).
     """
     extra: list[DetectedTable] = []
+    if h_seg_count < 2:
+        return extra
     existing_rects = [pymupdf.Rect(t.bbox) for t in existing_tables]
 
     try:
-        found = page.find_tables(strategy="lines")
+        found = page.find_tables(strategy="lines", use_layout=False)
+    except TypeError:
+        try:
+            found = page.find_tables(strategy="lines")
+        except Exception:
+            return extra
     except Exception:
         return extra
 
@@ -434,7 +442,7 @@ def detect_page_tables(page: pymupdf.Page, page_index: int) -> list[DetectedTabl
     """Detect all vector-grid, merged-cell, and horizontal-ruled tables on a page."""
     h_segs, v_segs, fills = _extract_grid_segments_and_fills(page)
     grid_tables = _detect_grid_tables(page, page_index, h_segs, v_segs, fills)
-    extra_tables = _detect_pymupdf_fallback_tables(page, page_index, grid_tables)
+    extra_tables = _detect_pymupdf_fallback_tables(page, page_index, grid_tables, h_seg_count=len(h_segs))
     all_tables = grid_tables + extra_tables
     all_tables.sort(key=lambda t: (t.bbox[1], t.bbox[0]))
     return all_tables

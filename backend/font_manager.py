@@ -305,99 +305,153 @@ class FontManager:
         xref: int | None,
         raw_name: str = "",
         flags: int = 0,
+        xref_cache: dict[tuple[int | None, str], dict[str, Any]] | None = None,
     ) -> dict[str, Any]:
-        """Inspect PDF font name, /FontDescriptor, and embedded TTF/OTF metadata for accurate weight & style."""
-        fam, is_bold, is_italic = normalize_pdf_font_name(raw_name, flags)
-        weight = 700 if is_bold else 400
-        desc_flags = 0
+        """
+        Inspect PDF font name, /FontDescriptor (including Type0 /DescendantFonts CIDFonts),
+        and embedded TTF/OTF/CFF metadata for accurate weight & style. Uses optional per-doc
+        `xref_cache` keyed by `(xref, raw_name)` so shared document fonts are parsed once.
+        """
+        cache_key = (xref, raw_name)
+        base = xref_cache.get(cache_key) if xref_cache is not None else None
+        if base is None:
+            fam, is_bold, is_italic = normalize_pdf_font_name(raw_name, 0)
+            weight = 700 if is_bold else 400
+            desc_flags = 0
 
-        if xref is not None and xref > 0:
-            try:
-                obj_str = doc.xref_object(xref, compressed=False)
-                # Resolve /FontDescriptor if referenced
-                fd_match = re.search(r"/FontDescriptor\s+(\d+)\s+0\s+R", obj_str)
-                fd_str = obj_str
-                if fd_match:
-                    fd_xref = int(fd_match.group(1))
-                    fd_str = doc.xref_object(fd_xref, compressed=False)
-                m_fn = re.search(r"/FontName\s*/([^\s/>\[\]]+)", fd_str)
-                if m_fn and not raw_name:
-                    fam, b2, i2 = normalize_pdf_font_name(m_fn.group(1), flags)
-                    is_bold = is_bold or b2
-                    is_italic = is_italic or i2
-                m_fw = re.search(r"/FontWeight\s+(\d+(?:\.\d+)?)", fd_str)
-                if m_fw:
-                    fw = int(float(m_fw.group(1)))
-                    weight = max(weight, fw) if fw >= 600 else (fw if not is_bold else weight)
-                    if fw >= 600:
-                        is_bold = True
-                m_sv = re.search(r"/StemV\s+(-?\d+(?:\.\d+)?)", fd_str)
-                if m_sv and float(m_sv.group(1)) >= 102.0:
-                    is_bold = True
-                    weight = max(weight, 700)
-                m_ia = re.search(r"/ItalicAngle\s+(-?\d+(?:\.\d+)?)", fd_str)
-                if m_ia and float(m_ia.group(1)) <= -2.0:
-                    is_italic = True
-                m_fl = re.search(r"/Flags\s+(\d+)", fd_str)
-                if m_fl:
-                    df_val = int(m_fl.group(1))
-                    if df_val & (1 << 18):  # ForceBold
+            if xref is not None and xref > 0:
+                try:
+                    obj_str = doc.xref_object(xref, compressed=False)
+                    # For Type0 / CIDFont wrappers, resolve first descendant CIDFont dictionary
+                    desc_match = re.search(r"/DescendantFonts\s*(?:\[\s*)?(\d+)\s+0\s+R", obj_str)
+                    font_dict_str = obj_str
+                    if desc_match:
+                        try:
+                            cid_str = doc.xref_object(int(desc_match.group(1)), compressed=False)
+                            if cid_str:
+                                font_dict_str = cid_str
+                        except Exception:
+                            pass
+
+                    fd_match = re.search(r"/FontDescriptor\s+(\d+)\s+0\s+R", font_dict_str) or re.search(
+                        r"/FontDescriptor\s+(\d+)\s+0\s+R", obj_str
+                    )
+                    fd_str = font_dict_str
+                    if fd_match:
+                        fd_str = doc.xref_object(int(fd_match.group(1)), compressed=False)
+
+                    m_fn = re.search(r"/FontName\s*/([^\s/>\[\]]+)", fd_str) or re.search(
+                        r"/BaseFont\s*/([^\s/>\[\]]+)", font_dict_str
+                    )
+                    if m_fn:
+                        cand_name = m_fn.group(1)
+                        fam2, b2, i2 = normalize_pdf_font_name(cand_name, 0)
+                        if not raw_name or re.match(r"^(?:[TF]\d+|CIDFont\+\w+)$", raw_name, re.I):
+                            fam = fam2
+                        is_bold = is_bold or b2
+                        is_italic = is_italic or i2
+
+                    m_fw = re.search(r"/FontWeight\s+(\d+(?:\.\d+)?)", fd_str)
+                    if m_fw:
+                        fw = int(float(m_fw.group(1)))
+                        weight = max(weight, fw) if fw >= 600 else (fw if not is_bold else weight)
+                        if fw >= 600:
+                            is_bold = True
+                    m_sv = re.search(r"/StemV\s+(-?\d+(?:\.\d+)?)", fd_str)
+                    if m_sv and float(m_sv.group(1)) >= 102.0:
                         is_bold = True
                         weight = max(weight, 700)
-                    if df_val & (1 << 6):  # Italic
+                    m_ia = re.search(r"/ItalicAngle\s+(-?\d+(?:\.\d+)?)", fd_str)
+                    if m_ia and float(m_ia.group(1)) <= -2.0:
                         is_italic = True
-                    if df_val & (1 << 1):  # Serif
-                        desc_flags |= int(pymupdf.TEXT_FONT_SERIFED)
-                    if df_val & (1 << 0):  # FixedPitch
-                        desc_flags |= int(pymupdf.TEXT_FONT_MONOSPACED)
-            except Exception:
-                pass
+                    m_fl = re.search(r"/Flags\s+(\d+)", fd_str)
+                    if m_fl:
+                        df_val = int(m_fl.group(1))
+                        if df_val & (1 << 18):  # ForceBold
+                            is_bold = True
+                            weight = max(weight, 700)
+                        if df_val & (1 << 6):  # Italic
+                            is_italic = True
+                        if df_val & (1 << 1):  # Serif
+                            desc_flags |= int(pymupdf.TEXT_FONT_SERIFED)
+                        if df_val & (1 << 0):  # FixedPitch
+                            desc_flags |= int(pymupdf.TEXT_FONT_MONOSPACED)
+                except Exception:
+                    pass
 
-            extracted = self.get_embedded_font_buffer(doc, xref)
-            if extracted:
-                ext, buf = extracted
-                if ext in ("ttf", "otf", "ttc"):
-                    try:
-                        tt = TTFont(io.BytesIO(buf), lazy=True, fontNumber=0)
-                        os2 = tt.get("OS/2")
-                        head = tt.get("head")
-                        name_tbl = tt.get("name")
-                        if os2 is not None:
-                            usw = int(getattr(os2, "usWeightClass", 0) or 0)
-                            if usw >= 600:
-                                is_bold = True
-                                weight = max(weight, usw)
-                        if head is not None:
-                            ms = int(getattr(head, "macStyle", 0) or 0)
-                            if ms & 1:
+                # Extract embedded font buffer only if bold or italic is still unresolved,
+                # avoiding repeated multi-hundred-KB TTF decompression/parsing on known styles.
+                if not (is_bold and is_italic):
+                    extracted = self.get_embedded_font_buffer(doc, xref)
+                    if extracted:
+                        ext, buf = extracted
+                        if ext in ("ttf", "otf", "ttc"):
+                            try:
+                                tt = TTFont(io.BytesIO(buf), lazy=True, fontNumber=0)
+                                os2 = tt.get("OS/2")
+                                head = tt.get("head")
+                                name_tbl = tt.get("name")
+                                if os2 is not None:
+                                    usw = int(getattr(os2, "usWeightClass", 0) or 0)
+                                    if usw >= 600:
+                                        is_bold = True
+                                        weight = max(weight, usw)
+                                if head is not None:
+                                    ms = int(getattr(head, "macStyle", 0) or 0)
+                                    if ms & 1:
+                                        is_bold = True
+                                        weight = max(weight, 700)
+                                    if ms & 2:
+                                        is_italic = True
+                                if name_tbl:
+                                    for rec in name_tbl.names:
+                                        if rec.nameID in (2, 17) and rec.platformID in (3, 1):
+                                            sub = rec.toUnicode().lower()
+                                            if any(w in sub for w in ("bold", "heavy", "black", "demi", "semibold")):
+                                                is_bold = True
+                                            if "italic" in sub or "oblique" in sub:
+                                                is_italic = True
+                                tt.close()
+                            except Exception:
+                                pass
+                        elif ext == "cff":
+                            head_txt = buf[:2048].decode("latin1", errors="ignore").lower()
+                            if any(w in head_txt for w in ("bold", "heavy", "black", "semibold", "demibold")):
                                 is_bold = True
                                 weight = max(weight, 700)
-                            if ms & 2:
+                            if "italic" in head_txt or "oblique" in head_txt:
                                 is_italic = True
-                        if name_tbl:
-                            for rec in name_tbl.names:
-                                if rec.nameID in (2, 17) and rec.platformID in (3, 1):
-                                    sub = rec.toUnicode().lower()
-                                    if any(w in sub for w in ("bold", "heavy", "black", "demi", "semibold")):
-                                        is_bold = True
-                                    if "italic" in sub or "oblique" in sub:
-                                        is_italic = True
-                        tt.close()
-                    except Exception:
-                        pass
 
+            base = {
+                "family": fam,
+                "bold": is_bold,
+                "italic": is_italic,
+                "weight": weight,
+                "flags": desc_flags,
+            }
+            if xref_cache is not None:
+                xref_cache[cache_key] = base
+
+        merged_flags = flags | int(base["flags"])
+        out_bold = bool(base["bold"]) or bool(merged_flags & int(pymupdf.TEXT_FONT_BOLD))
+        out_italic = bool(base["italic"]) or bool(merged_flags & int(pymupdf.TEXT_FONT_ITALIC))
         return {
-            "family": fam,
-            "bold": is_bold,
-            "italic": is_italic,
-            "weight": weight,
-            "flags": flags | desc_flags,
+            "family": base["family"],
+            "bold": out_bold,
+            "italic": out_italic,
+            "weight": max(int(base["weight"]), 700) if out_bold else int(base["weight"]),
+            "flags": merged_flags,
         }
 
-    def extract_document_fonts(self, doc: pymupdf.Document) -> list[FontInfoModel]:
+    def extract_document_fonts(
+        self,
+        doc: pymupdf.Document,
+        xref_cache: dict[tuple[int | None, str], dict[str, Any]] | None = None,
+    ) -> list[FontInfoModel]:
         seen_xrefs: set[int] = set()
-        seen_names: set[str] = set()
+        seen_names: set[tuple[str, bool, bool]] = set()
         result: list[FontInfoModel] = []
+        cache = xref_cache if xref_cache is not None else {}
 
         for page in doc:
             for f in page.get_fonts(full=True):
@@ -408,7 +462,7 @@ class FontManager:
                 seen_xrefs.add(xref)
                 raw = basefont or res_name or f"Font_{xref}"
                 is_subset = bool(SUBSET_PREFIX_RE.match(raw))
-                style_info = self.inspect_pdf_font_xref(doc, xref, raw)
+                style_info = self.inspect_pdf_font_xref(doc, xref, raw, xref_cache=cache)
                 fam = style_info["family"]
                 bold = style_info["bold"]
                 italic = style_info["italic"]
@@ -568,6 +622,7 @@ class FontManager:
         text: str,
         font_xref: int | None = None,
         use_original_font: bool = True,
+        xref_cache: dict[tuple[int | None, str], dict[str, Any]] | None = None,
     ) -> tuple[str, pymupdf.Font, bool, bool]:
         """
         Returns (fontname_key, pymupdf.Font, resolved_bold, resolved_italic) suitable for
@@ -582,7 +637,7 @@ class FontManager:
             if extracted:
                 ext, buf = extracted
                 try:
-                    info = self.inspect_pdf_font_xref(doc, font_xref)
+                    info = self.inspect_pdf_font_xref(doc, font_xref, xref_cache=xref_cache)
                     # Allow reusing original non-bold embedded font if only bold was synthetic (`2 Tr`),
                     # signaling resolved_bold=False so caller applies matching 2 Tr stroke weight!
                     italic_matches = info["italic"] == italic

@@ -217,8 +217,14 @@ def get_document(request: Request, doc_id: str) -> DocumentModel:
         session_store.touch(sess)
         doc = pymupdf.open(str(sess.source_path))
         try:
+            style_cache: dict[tuple[int | None, str], dict[str, Any]] = {}
             pages = [
-                extract_page_model(doc, i, ocr_blocks_override=sess.ocr_cache.get(i))
+                extract_page_model(
+                    doc,
+                    i,
+                    ocr_blocks_override=sess.ocr_cache.get(i),
+                    xref_style_cache=style_cache,
+                )
                 for i in range(len(doc))
             ]
             scanned_pages = [p.page_number for p in pages if p.is_scanned]
@@ -228,7 +234,7 @@ def get_document(request: Request, doc_id: str) -> DocumentModel:
                 page_count=len(doc),
                 is_scanned_doc=len(scanned_pages) > 0,
                 scanned_pages=scanned_pages,
-                document_fonts=font_manager.extract_document_fonts(doc),
+                document_fonts=font_manager.extract_document_fonts(doc, xref_cache=style_cache),
                 builtin_fonts=font_manager.list_builtin_fonts(),
                 system_fonts=font_manager.list_system_families(),
                 pages=pages,
@@ -493,8 +499,12 @@ async def merge_pdf_into_document(
             merged_tmp.replace(sess.source_path)
 
             reopened = pymupdf.open(str(sess.source_path))
-            new_pages = [extract_page_model(reopened, i) for i in range(start_idx, len(reopened))]
-            doc_fonts = font_manager.extract_document_fonts(reopened)
+            merge_style_cache: dict[tuple[int | None, str], dict[str, Any]] = {}
+            new_pages = [
+                extract_page_model(reopened, i, xref_style_cache=merge_style_cache)
+                for i in range(start_idx, len(reopened))
+            ]
+            doc_fonts = font_manager.extract_document_fonts(reopened, xref_cache=merge_style_cache)
             total_pages = len(reopened)
             reopened.close()
             session_store.touch(sess)

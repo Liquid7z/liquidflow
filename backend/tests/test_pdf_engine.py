@@ -527,3 +527,40 @@ def test_bold_detection_for_faux_stroke_and_double_strike_and_preserve_after_edi
             assert e_out.bold is True
     finally:
         reopened.close()
+
+
+def test_type0_cidfont_descendant_descriptor_and_cache() -> None:
+    """Verify Type0 CIDFont /DescendantFonts -> /FontDescriptor metadata resolves weight & italic and uses xref_cache."""
+    d = pymupdf.open()
+    d.new_page()
+    fd_xref = d.get_new_xref()
+    d.update_object(
+        fd_xref,
+        "<< /Type /FontDescriptor /FontName /ABCDEF+CustomDisplay /FontWeight 700 /StemV 128 /ItalicAngle -11 /Flags 262210 >>",
+    )
+    cid_xref = d.get_new_xref()
+    d.update_object(
+        cid_xref,
+        f"<< /Type /Font /Subtype /CIDFontType2 /BaseFont /ABCDEF+CustomDisplay /FontDescriptor {fd_xref} 0 R >>",
+    )
+    type0_xref = d.get_new_xref()
+    d.update_object(
+        type0_xref,
+        f"<< /Type /Font /Subtype /Type0 /BaseFont /F1 /Encoding /Identity-H /DescendantFonts [ {cid_xref} 0 R ] >>",
+    )
+
+    cache: dict[tuple[int | None, str], dict] = {}
+    res = font_manager.inspect_pdf_font_xref(d, type0_xref, raw_name="F1", flags=0, xref_cache=cache)
+    assert res["bold"] is True
+    assert res["italic"] is True
+    assert res["weight"] >= 700
+    assert (res["flags"] & int(pymupdf.TEXT_FONT_SERIFED)) != 0
+    assert (type0_xref, "F1") in cache
+
+    # Cached fast path merges per-span flags without re-parsing descriptor
+    res2 = font_manager.inspect_pdf_font_xref(
+        d, type0_xref, raw_name="F1", flags=int(pymupdf.TEXT_FONT_MONOSPACED), xref_cache=cache
+    )
+    assert res2["bold"] is True
+    assert (res2["flags"] & int(pymupdf.TEXT_FONT_MONOSPACED)) != 0
+    d.close()

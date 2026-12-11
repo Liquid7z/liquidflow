@@ -410,17 +410,39 @@ def _infer_alignment(lines: list[dict[str, Any]], page_width: float) -> str:
     return "left"
 
 
+def _index_page_words(page_words: list[tuple[Any, ...]]) -> dict[int, list[tuple[Any, ...]]]:
+    buckets: dict[int, list[tuple[Any, ...]]] = {}
+    for w in page_words:
+        b_start = int(float(w[1]) // 12)
+        b_end = int(float(w[3]) // 12)
+        for b in range(b_start, b_end + 1):
+            buckets.setdefault(b, []).append(w)
+    return buckets
+
+
 def _build_line_words(
     line_id: str,
     spans: list[TextSpanModel],
     page_words: list[tuple[Any, ...]],
     line_bbox: list[float],
+    word_buckets: dict[int, list[tuple[Any, ...]]] | None = None,
 ) -> list[TextWordModel]:
     """Build word-level models for a line using MuPDF's native word rects matched to spans."""
     lx0, ly0, lx1, ly1 = line_bbox
+    if word_buckets is not None:
+        candidates: list[tuple[Any, ...]] = []
+        seen_ids: set[int] = set()
+        for b in range(int((ly0 - 1.5) // 12), int((ly1 + 1.5) // 12) + 1):
+            for w in word_buckets.get(b, ()):
+                wid = id(w)
+                if wid not in seen_ids:
+                    seen_ids.add(wid)
+                    candidates.append(w)
+    else:
+        candidates = page_words
     matched = [
         w
-        for w in page_words
+        for w in candidates
         if w[2] >= lx0 - 1.5 and w[0] <= lx1 + 1.5 and w[3] >= ly0 - 1.5 and w[1] <= ly1 + 1.5
     ]
     matched.sort(key=lambda w: w[0])
@@ -484,6 +506,7 @@ def extract_page_model(
     doc: pymupdf.Document,
     page_index: int,
     ocr_blocks_override: list[TextBlockModel] | None = None,
+    xref_style_cache: dict[tuple[int | None, str], dict[str, Any]] | None = None,
 ) -> PageModel:
     page = doc[page_index]
     by_res, by_base = _build_font_xref_lookup(page)
@@ -522,8 +545,9 @@ def extract_page_model(
     else:
         raw_dict = page.get_text("dict")
         page_words = page.get_text("words")
+        word_buckets = _index_page_words(page_words)
         extracted_lines: list[dict[str, Any]] = []
-        xref_style_cache: dict[tuple[int | None, str, int], dict[str, Any]] = {}
+        style_cache = xref_style_cache if xref_style_cache is not None else {}
 
         # Pre-pass: detect PDF double-strike faux-bold (same text drawn twice <= 1pt apart)
         flat_spans: list[dict[str, Any]] = []
@@ -597,15 +621,13 @@ def extract_page_model(
                         flags = int(sp.get("flags", 0)) | int(sp.get("char_flags", 0))
                         clean_raw = re.sub(r"^[A-Z]{6}\+", "", raw_font)
                         xref = by_base.get(raw_font) or by_base.get(clean_raw) or by_res.get(raw_font)
-                        cache_key = (xref, raw_font, flags)
-                        if cache_key not in xref_style_cache:
-                            xref_style_cache[cache_key] = font_manager.inspect_pdf_font_xref(
-                                doc, xref, raw_name=raw_font, flags=flags
-                            )
-                        style_info = xref_style_cache[cache_key]
+                        style_info = font_manager.inspect_pdf_font_xref(
+                            doc, xref, raw_name=raw_font, flags=flags, xref_cache=style_cache
+                        )
                         fam = style_info["family"]
                         is_bold = bool(style_info["bold"]) or (id(sp) in faux_bold_ids)
                         is_italic = bool(style_info["italic"])
+                        eff_flags = int(style_info["flags"]) | (int(pymupdf.TEXT_FONT_BOLD) if is_bold else 0)
                         fs = round(float(sp.get("size", 12.0)), 2)
                         col = int_color_to_hex(int(sp.get("color", 0)))
                         if sp.get("text", "").strip():
@@ -623,7 +645,7 @@ def extract_page_model(
                                 color=col,
                                 bold=is_bold,
                                 italic=is_italic,
-                                flags=flags,
+                                flags=eff_flags,
                             )
                         )
 
@@ -712,6 +734,7 @@ def extract_page_model(
 
         for g_idx, grp in enumerate(groups):
             first = grp[0]
+            dom = max(grp, key=lambda l: len(l["text"].strip()))
             bx0 = round(min(l["bbox"][0] for l in grp), 2)
             by0 = round(min(l["bbox"][1] for l in grp), 2)
             bx1 = round(max(l["bbox"][2] for l in grp), 2)
@@ -756,7 +779,7 @@ def extract_page_model(
                         bold=l["bold"],
                         italic=l["italic"],
                         spans=l["spans"],
-                        words=_build_line_words(lid, l["spans"], page_words, l["bbox"]),
+                        words=_build_line_words(lid, l["spans"], page_words, l["bbox"], word_buckets=word_buckets),
                     )
                 )
 
@@ -767,13 +790,13 @@ def extract_page_model(
                     text="\n".join(l["text"] for l in grp),
                     bbox=[bx0, by0, bx1, by1],
                     origin=first["origin"],
-                    font_name=first["font_name"],
-                    font_family=first["font_family"],
-                    font_xref=first["font_xref"],
-                    font_size=first["font_size"],
-                    color=first["color"],
-                    bold=first["bold"],
-                    italic=first["italic"],
+                    font_name=dom["font_name"],
+                    font_family=dom["font_family"],
+                    font_xref=dom["font_xref"],
+                    font_size=dom["font_size"],
+                    color=dom["color"],
+                    bold=dom["bold"],
+                    italic=dom["italic"],
                     align=align,
                     valign=valign,
                     line_height=line_height,
@@ -925,7 +948,8 @@ def extract_page_model(
 
 
 def inspect_document(doc: pymupdf.Document, doc_id: str, filename: str) -> DocumentModel:
-    pages = [extract_page_model(doc, i) for i in range(len(doc))]
+    style_cache: dict[tuple[int | None, str], dict[str, Any]] = {}
+    pages = [extract_page_model(doc, i, xref_style_cache=style_cache) for i in range(len(doc))]
     scanned_pages = [p.page_number for p in pages if p.is_scanned]
     return DocumentModel(
         doc_id=doc_id,
@@ -933,7 +957,7 @@ def inspect_document(doc: pymupdf.Document, doc_id: str, filename: str) -> Docum
         page_count=len(doc),
         is_scanned_doc=len(scanned_pages) > 0,
         scanned_pages=scanned_pages,
-        document_fonts=font_manager.extract_document_fonts(doc),
+        document_fonts=font_manager.extract_document_fonts(doc, xref_cache=style_cache),
         builtin_fonts=font_manager.list_builtin_fonts(),
         system_fonts=font_manager.list_system_families(),
         pages=pages,
@@ -990,6 +1014,7 @@ def _draw_styled_text(
     valign: str = "top",
     cell_bbox: list[float] | None = None,
     cell_padding: list[float] | None = None,
+    xref_cache: dict[tuple[int | None, str], dict[str, Any]] | None = None,
 ) -> None:
     if not text:
         return
@@ -1002,6 +1027,7 @@ def _draw_styled_text(
         text=text,
         font_xref=font_xref,
         use_original_font=use_original_font,
+        xref_cache=xref_cache,
     )
     if fobj.buffer:
         page.insert_font(fontname=fkey, fontbuffer=fobj.buffer)
@@ -1165,6 +1191,7 @@ def apply_edits_and_save(
                         embed_searchable_ocr_layer(doc[p_idx], unmodified)
 
         # 2. True Content-Stream Deletion/Replacement of Existing Text
+        save_style_cache: dict[tuple[int | None, str], dict[str, Any]] = {}
         edit_by_page: dict[int, list[EditTextOperation]] = {}
         for op in payload.edit_text_ops:
             edit_by_page.setdefault(op.page_index, []).append(op)
@@ -1221,6 +1248,7 @@ def apply_edits_and_save(
                     valign=op.valign,
                     cell_bbox=op.cell_bbox,
                     cell_padding=op.cell_padding,
+                    xref_cache=save_style_cache,
                 )
 
         # 3. Existing Image Operations (Delete, Replace, Move/Resize/Rotate) on source pages
