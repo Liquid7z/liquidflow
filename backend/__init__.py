@@ -1,1 +1,1 @@
-"""PageSense Precision PDF Editor engine."""
+"""LiquidFlow Precision PDF Editor engine."""

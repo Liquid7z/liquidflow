@@ -128,7 +128,7 @@ class SessionStore:
                 except Exception:
                     pass
 
-        self._reaper_thread = threading.Thread(target=_run, name="pagesense-session-reaper", daemon=True)
+        self._reaper_thread = threading.Thread(target=_run, name="liquidflow-session-reaper", daemon=True)
         self._reaper_thread.start()
 
     def stop_reaper(self) -> None:

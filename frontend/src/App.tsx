@@ -238,7 +238,10 @@ export const App: React.FC = () => {
 
   const [theme, setTheme] = useState<"light" | "dark" | "sepia">(() => {
     try {
-      const saved = localStorage.getItem("pagesense_theme") || localStorage.getItem("paperflow_theme");
+      const saved =
+        localStorage.getItem("liquidflow_theme") ||
+        localStorage.getItem("pagesense_theme") ||
+        localStorage.getItem("paperflow_theme");
       if (saved === "light" || saved === "dark" || saved === "sepia") return saved;
       if (typeof window !== "undefined" && window.matchMedia?.("(prefers-color-scheme: dark)").matches) {
         return "dark";
@@ -252,7 +255,7 @@ export const App: React.FC = () => {
   useEffect(() => {
     document.documentElement.dataset.theme = theme;
     try {
-      localStorage.setItem("pagesense_theme", theme);
+      localStorage.setItem("liquidflow_theme", theme);
     } catch {
       // Ignore storage access errors
     }
@@ -1303,7 +1306,7 @@ export const App: React.FC = () => {
             <path d="M12 14h7" stroke="#fafaf9" strokeWidth="1.6" strokeLinecap="square" />
             <circle cx="14.5" cy="19.5" r="2.2" fill="#ea580c" />
           </svg>
-          <span className="brand-name">PageSense</span>
+          <span className="brand-name">LiquidFlow</span>
           <span className="brand-sub">Studio</span>
         </div>
 

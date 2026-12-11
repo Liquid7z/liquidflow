@@ -61,7 +61,7 @@ async def lifespan(_: FastAPI):
 
 
 app = FastAPI(
-    title="PageSense — Precision PDF Editor",
+    title="LiquidFlow — Precision PDF Editor",
     version="2.0.0",
     lifespan=lifespan,
 )

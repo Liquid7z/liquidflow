@@ -25,7 +25,7 @@ export const UploadScreen: React.FC<UploadScreenProps> = ({
   return (
     <div className="upload-screen">
       <div className="workbench-card">
-        <div className="workbench-kicker">PAGESENSE DOCUMENT WORKBENCH</div>
+        <div className="workbench-kicker">LIQUIDFLOW DOCUMENT WORKBENCH</div>
         <h1 className="upload-hero-title">Open a PDF to edit directly</h1>
         <p className="upload-hero-sub">
           True content-stream text editing, table cell geometry preservation, image transforms, and local OCR.

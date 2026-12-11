@@ -1,24 +1,24 @@
 services:
   - type: web
-    name: pagesense-api
+    name: liquidflow-api
     runtime: docker
     dockerfilePath: ./Dockerfile
     healthCheckPath: /api/health
     autoDeploy: true
     envVars:
-      - key: PAGESENSE_SECRET_KEY
+      - key: LIQUIDFLOW_SECRET_KEY
         generateValue: true
-      - key: PAGESENSE_COOKIE_SECURE
+      - key: LIQUIDFLOW_COOKIE_SECURE
         value: "true"
-      - key: PAGESENSE_COOKIE_SAMESITE
+      - key: LIQUIDFLOW_COOKIE_SAMESITE
         value: "none"
-      - key: PAGESENSE_ALLOWED_ORIGINS
+      - key: LIQUIDFLOW_ALLOWED_ORIGINS
         value: "https://paperflow-umber.vercel.app"
-      - key: PAGESENSE_ALLOWED_ORIGIN_REGEX
-        value: "^https://(pagesense|paperflow)-[a-zA-Z0-9-]+\\.vercel\\.app$"
-      - key: PAGESENSE_MAX_UPLOAD_MB
+      - key: LIQUIDFLOW_ALLOWED_ORIGIN_REGEX
+        value: "^https://(liquidflow|pagesense|paperflow)-[a-zA-Z0-9-]+\\.vercel\\.app$"
+      - key: LIQUIDFLOW_MAX_UPLOAD_MB
         value: "50"
-      - key: PAGESENSE_SESSION_TTL_SECONDS
+      - key: LIQUIDFLOW_SESSION_TTL_SECONDS
         value: "3600"
       - key: WEB_CONCURRENCY
         value: "2"

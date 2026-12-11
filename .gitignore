@@ -24,5 +24,6 @@ dist/
 *.pdf
 tmp_*
 scratch/
+liquidflow_sessions/
 pagesense_sessions/
 paperflow_sessions/

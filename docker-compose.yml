@@ -1,21 +1,21 @@
 services:
-  pagesense:
+  liquidflow:
     build: .
     ports:
       - "8000:8000"
     environment:
       PORT: "8000"
       WEB_CONCURRENCY: "2"
-      PAGESENSE_SESSION_TTL_SECONDS: "3600"
-      PAGESENSE_MAX_UPLOAD_MB: "50"
-      PAGESENSE_MAX_PAGES: "250"
-      PAGESENSE_MAX_SESSIONS: "500"
-      PAGESENSE_COOKIE_SECURE: "false"
+      LIQUIDFLOW_SESSION_TTL_SECONDS: "3600"
+      LIQUIDFLOW_MAX_UPLOAD_MB: "50"
+      LIQUIDFLOW_MAX_PAGES: "250"
+      LIQUIDFLOW_MAX_SESSIONS: "500"
+      LIQUIDFLOW_COOKIE_SECURE: "false"
       # Set a persistent 64-char secret in production!
-      # PAGESENSE_SECRET_KEY: "replace-with-long-random-secret"
+      # LIQUIDFLOW_SECRET_KEY: "replace-with-long-random-secret"
     volumes:
-      - pagesense_tmp:/tmp/pagesense_sessions
+      - liquidflow_tmp:/tmp/liquidflow_sessions
     restart: unless-stopped
 
 volumes:
-  pagesense_tmp:
+  liquidflow_tmp:
